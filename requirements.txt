@@ -1,0 +1,9 @@
+# Python 3.11, 3.12 or 3.13 (64-bit)
+PySide6-Essentials>=6.6
+numpy
+pillow
+opencv-python          # insightface needs the full (non-headless) build; do not install both
+onnxruntime            # for an NVIDIA GPU use onnxruntime-gpu; for any Windows GPU try onnxruntime-directml instead
+insightface
+send2trash
+pillow-heif            # optional: lets the app read iPhone HEIC photos

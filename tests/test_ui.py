@@ -1,0 +1,87 @@
+"""Headless smoke test: the whole workflow through the real widgets, with the stand-in face engine."""
+import os, sys, time
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+from conftest import FakeEngine
+import pytest
+from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import Qt
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    return QApplication.instance() or QApplication([])
+
+
+def pump(app, secs=0.2):
+    end = time.time() + secs
+    while time.time() < end:
+        app.processEvents()
+        time.sleep(0.01)
+
+
+def test_full_workflow(qapp, db, library, tmp_path, monkeypatch):
+    from pk.ui.main_window import MainWindow, stylesheet
+    from pk.ui import common
+    from pk import people, review, boards
+    qapp.setStyle("Fusion"); qapp.setStyleSheet(stylesheet(qapp))
+    monkeypatch.setattr(common, "confirm", lambda *a, **k: True)
+    import pk.ui.pages_a as pa, pk.ui.pages_b as pb, pk.ui.board_editor as be
+    for m in (pa, pb, be):
+        monkeypatch.setattr(m, "confirm", lambda *a, **k: True)
+        monkeypatch.setattr(m, "info", lambda *a, **k: None)
+        monkeypatch.setattr(m, "error", lambda p, t, msg, *a: (_ for _ in ()).throw(AssertionError(f"error dialog: {t}: {msg}")))
+    w = MainWindow(db, FakeEngine())
+    w.show()
+    imp = w.pages["Import"]
+    db.q("INSERT INTO roots(path) VALUES(?)", (library,)); db.commit(); imp.refresh()
+    imp.start()
+    t0 = time.time()
+    while imp.job and time.time() - t0 < 60:
+        pump(qapp, 0.1)
+    assert db.one("SELECT COUNT(*) c FROM photos WHERE stage=2")["c"] == 16
+    w.go("Review"); pump(qapp)
+    rv = w.pages["Review"]
+    assert rv.model.rowCount() > 0
+    rv.grid.selectAll(); rv.on_select(); pump(qapp, 0.1)
+    rv.view.setCurrentText("Ready to approve"); rv.approve_all(); pump(qapp)
+    w.grab().save(str(tmp_path / "review.png"))
+    w.go("People"); pump(qapp)
+    pp = w.pages["People"]
+    assert pp.lst.count() >= 2
+    pp.lst.setCurrentRow(0); pp.name.setText("Alice"); pp.rename(); pump(qapp)
+    pp.grid.selectAll(); pp.update_buttons(); pp.confirm_sel(); pump(qapp)
+    w.grab().save(str(tmp_path / "people.png"))
+    assert db.one("SELECT name FROM people WHERE name='Alice'")
+    w.go("Library"); lib = w.pages["Library"]; pump(qapp)
+    lib.q.setText("Alice"); lib.load()
+    assert lib.model.rowCount() >= 3
+    lib.grid.selectAll(); lib.on_select()
+    w.go("Export"); ex = w.pages["Export"]; pump(qapp)
+    ex.dest.setText(str(tmp_path / "exported")); ex.preview()
+    assert ex.go_b.isEnabled() and ex.tree.topLevelItemCount() >= 1
+    w.grab().save(str(tmp_path / "export.png"))
+    ex.start(); t0 = time.time()
+    while ex.job and time.time() - t0 < 30:
+        pump(qapp, 0.1)
+    pump(qapp)
+    assert os.path.isdir(str(tmp_path / "exported" / "People" / "Alice"))
+    bp = w.pages["Vision boards"]
+    ids = [r["id"] for r in db.all("SELECT id FROM photos WHERE decision='include' LIMIT 5")]
+    w.make_board(ids); pump(qapp, 0.5)
+    ed = bp.editor
+    first = next(iter(ed.items.values()))
+    first.setSelected(True); ed.on_selection()
+    before = first.d["x"]
+    ed.nudge(25, 0); assert first.d["x"] == before + 25
+    ed.s_rot.setValue(20); ed.s_zoom.setValue(180)
+    ed.add_text(); n = len(ed.board["items"])
+    ed.do_undo(); assert len(ed.board["items"]) == n - 1
+    ed.do_redo(); assert len(ed.board["items"]) == n
+    pump(qapp, 1.2)
+    saved = boards.load(db, ed.bid)
+    assert len(saved["items"]) == n
+    w.grab().save(str(tmp_path / "board.png"))
+    ed.close_editor(); pump(qapp)
+    w.go("Privacy"); pump(qapp)
+    w.close()
+    import shutil; shutil.copytree(tmp_path, "/tmp/uishots", dirs_exist_ok=True) if os.path.isdir("/tmp") else None

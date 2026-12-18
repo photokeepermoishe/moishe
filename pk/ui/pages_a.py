@@ -1,0 +1,676 @@
+"""Import, Review, People and Library pages."""
+import os
+from PySide6.QtCore import Qt, Signal, QSize, QTimer
+from PySide6.QtGui import QPixmap, QIcon, QKeySequence, QShortcut
+from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QListWidget, QListWidgetItem, QFileDialog, QProgressBar,
+                               QComboBox, QSplitter, QLineEdit, QInputDialog, QPlainTextEdit, QStackedLayout, QGroupBox, QFrame)
+from .. import review, people, scan, faces as F
+from .common import *
+
+
+class Page(QWidget):
+    def __init__(self, win):
+        super().__init__()
+        self.win, self.db = win, win.db
+
+    def refresh(self):
+        pass
+
+
+def btn(text, slot=None, primary=False, tip="", parent=None):
+    b = QPushButton(text, parent)
+    if slot:
+        b.clicked.connect(lambda *_: slot())
+    if primary:
+        b.setObjectName("primary")
+    if tip:
+        b.setToolTip(tip)
+    b.setAccessibleName(text)
+    return b
+
+
+VISIBLE = "p.missing=0 AND p.hidden=0 AND p.stage>=2 AND p.error IS NULL"
+
+
+class ImportPage(Page):
+    def __init__(self, win):
+        super().__init__(win)
+        l = QVBoxLayout(self)
+        l.addWidget(heading("Choose photo folders", "Start with a small test folder. Your photos are only read here. Nothing is uploaded, and nothing is moved until you export."))
+        self.roots = QListWidget()
+        self.roots.setAccessibleName("Photo folders")
+        self.excl = QListWidget()
+        self.excl.setAccessibleName("Excluded folders")
+        row = QHBoxLayout()
+        a = QVBoxLayout(); a.addWidget(QLabel("Folders to scan")); a.addWidget(self.roots)
+        ab = QHBoxLayout(); ab.addWidget(btn("Add folder...", self.add_root, True)); ab.addWidget(btn("Remove", self.rm_root)); a.addLayout(ab)
+        b = QVBoxLayout(); b.addWidget(QLabel("Subfolders to skip")); b.addWidget(self.excl)
+        bb = QHBoxLayout(); bb.addWidget(btn("Skip a subfolder...", self.add_excl)); bb.addWidget(btn("Stop skipping", self.rm_excl)); b.addLayout(bb)
+        row.addLayout(a); row.addLayout(b)
+        l.addLayout(row, 1)
+        self.models_note = QLabel()
+        self.models_note.setWordWrap(True)
+        self.models_note.setObjectName("warn")
+        l.addWidget(self.models_note)
+        ctl = QHBoxLayout()
+        self.start_b = btn("Scan", self.start, True)
+        self.pause_b = btn("Pause", self.toggle_pause)
+        self.stop_b = btn("Stop", self.stop, tip="Progress is saved. Scan again to continue where you left off.")
+        for x in (self.start_b, self.pause_b, self.stop_b):
+            ctl.addWidget(x)
+        ctl.addStretch()
+        l.addLayout(ctl)
+        self.bar = QProgressBar(); self.bar.setAccessibleName("Scan progress")
+        self.msg = QLabel("Ready."); self.msg.setWordWrap(True)
+        l.addWidget(self.bar); l.addWidget(self.msg)
+        self.errs = QPushButton("Show files that could not be read"); self.errs.clicked.connect(self.show_errors); self.errs.hide()
+        l.addWidget(self.errs)
+        self.scanner = None
+        self.job = None
+        self.refresh()
+
+    def refresh(self):
+        self.roots.clear()
+        for r in self.db.all("SELECT path FROM roots ORDER BY path"):
+            self.roots.addItem(r["path"])
+        self.excl.clear()
+        for r in self.db.all("SELECT path FROM excluded_dirs ORDER BY path"):
+            self.excl.addItem(r["path"])
+        self.models_note.setText("" if self.win.engine else "Face models were not found, so faces will not be found or grouped. Run tools\\fetch_models.py once (see README), then restart. Duplicates, blur checks, export and boards still work.")
+        self.models_note.setVisible(not self.win.engine)
+        n = self.db.one("SELECT COUNT(*) c FROM photos WHERE error IS NOT NULL AND missing=0")["c"]
+        self.errs.setVisible(n > 0)
+        self.errs.setText(f"{n} file(s) could not be read. Show details")
+        pend = self.db.one("SELECT COUNT(*) c FROM photos WHERE stage<2 AND missing=0")["c"]
+        tot = self.db.one("SELECT COUNT(*) c FROM photos WHERE missing=0")["c"]
+        if tot and pend and not self.job:
+            self.msg.setText(f"{tot - pend} of {tot} photos analysed earlier. Press Scan to continue.")
+        self.update_buttons()
+
+    def update_buttons(self):
+        run = self.job is not None
+        self.start_b.setEnabled(not run); self.pause_b.setEnabled(run); self.stop_b.setEnabled(run)
+
+    def add_root(self):
+        d = QFileDialog.getExistingDirectory(self, "Choose a photo folder")
+        if d:
+            d = os.path.normpath(d)
+            self.db.q("INSERT OR IGNORE INTO roots(path) VALUES(?)", (d,)); self.db.commit(); self.refresh()
+
+    def rm_root(self):
+        it = self.roots.currentItem()
+        if it and confirm(self, "Remove folder", "Hide this folder's photos from the app? Your files are not touched.", "Remove"):
+            r = self.db.one("SELECT id FROM roots WHERE path=?", (it.text(),))
+            self.db.q("UPDATE photos SET hidden=1 WHERE root_id=?", (r["id"],))
+            self.db.q("DELETE FROM roots WHERE id=?", (r["id"],)); self.db.commit(); self.refresh()
+
+    def add_excl(self):
+        d = QFileDialog.getExistingDirectory(self, "Choose a subfolder to skip")
+        if d:
+            self.db.q("INSERT OR IGNORE INTO excluded_dirs VALUES(?)", (os.path.normpath(d),)); self.db.commit(); self.refresh()
+
+    def rm_excl(self):
+        it = self.excl.currentItem()
+        if it:
+            self.db.q("DELETE FROM excluded_dirs WHERE path=?", (it.text(),)); self.db.commit(); self.refresh()
+
+    def start(self):
+        roots = [r["path"] for r in self.db.all("SELECT path FROM roots")]
+        if not roots:
+            info(self, "Choose a folder", "Add a photo folder first.")
+            return
+        bad = [r for r in roots if not os.path.isdir(r)]
+        if bad:
+            error(self, "Folder not found", f"Cannot open:\n{bad[0]}\n\nCheck that the drive is connected, then try again. Your saved work is unchanged.")
+            return
+        self.db.q("UPDATE photos SET hidden=0 WHERE root_id IN (SELECT id FROM roots)")
+        self.db.commit()  # never leave a write open: the scan thread needs the database
+        self.scanner = scan.Scanner(self.db, self.win.engine)
+
+        def work(progress):
+            self.scanner.on_progress = lambda d, t, c="": progress(d, t)
+            n = self.scanner.run(roots)
+            review.recompute(self.db)
+            return n
+        self.job = Job(work, self)
+        self.job.progress.connect(self.on_progress)
+        self.job.done.connect(self.on_done)
+        self.job.failed.connect(self.on_failed)
+        self.pause_b.setText("Pause")
+        self.msg.setText("Looking for photos...")
+        self.job.start()
+        self.update_buttons()
+
+    def on_progress(self, d, t):
+        self.bar.setMaximum(max(t, 1)); self.bar.setValue(d)
+        self.msg.setText(f"Analysed {d} of {t} photos. You can use other screens while this runs.")
+        self.win.statusBar().showMessage(f"Scanning {d}/{t}")
+
+    def on_done(self, n):
+        self.job = None
+        stopped = self.scanner._cancel.is_set()
+        self.msg.setText(("Stopped. Progress is saved." if stopped else f"Scan finished: {n} new or changed photos analysed.") )
+        self.win.statusBar().showMessage("Scan finished" if not stopped else "Scan stopped", 5000)
+        self.refresh(); self.win.refresh_all()
+        if not stopped and n:
+            self.win.go("Review")
+
+    def on_failed(self, m):
+        self.job = None
+        error(self, "Scan stopped", m + "\n\nYour saved work is unchanged. You can scan again.")
+        self.refresh()
+
+    def toggle_pause(self):
+        if not self.scanner:
+            return
+        if self.pause_b.text() == "Pause":
+            self.scanner.pause(); self.pause_b.setText("Resume"); self.msg.setText("Paused.")
+        else:
+            self.scanner.resume(); self.pause_b.setText("Pause")
+
+    def stop(self):
+        if self.scanner:
+            self.scanner.cancel()
+
+    def show_errors(self):
+        rows = self.db.all("SELECT path,error FROM photos WHERE error IS NOT NULL AND missing=0 LIMIT 200")
+        info(self, "Files that could not be read", "\n".join(f"{r['path']}\n   {r['error']}" for r in rows) or "None")
+
+
+class ReviewPage(Page):
+    VIEWS = ["Needs review", "Duplicates and similar shots", "Ready to approve", "Included", "Excluded", "All photos"]
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.model = PhotoModel(self.db)
+        l = QVBoxLayout(self)
+        l.addWidget(heading("Review photos", "Only photos you include go into person albums. Flags are guesses and can be wrong, so you decide."))
+        top = QHBoxLayout()
+        self.view = QComboBox(); self.view.addItems(self.VIEWS); self.view.setAccessibleName("Which photos to show")
+        self.view.currentIndexChanged.connect(self.load)
+        self.flag = QComboBox(); self.flag.setAccessibleName("Filter by flag")
+        self.flag.addItem("Any flag", "")
+        for c, t in [("blurry", "Blurry"), ("lowres", "Low resolution"), ("ai", "Possible AI image"), ("illustration", "Illustration"), ("collage", "Collage or contact sheet"),
+                     ("noface", "No face"), ("manyfaces", "More than four faces"), ("smallface", "Faces too small"), ("unclearface", "Faces unclear"), ("duplicate", "Exact duplicate"), ("similar", "Similar shot")]:
+            self.flag.addItem(t, c)
+        self.flag.currentIndexChanged.connect(self.load)
+        self.count = QLabel()
+        top.addWidget(self.view); top.addWidget(self.flag); top.addStretch(); top.addWidget(self.count)
+        l.addLayout(top)
+        sp = QSplitter()
+        self.grid = make_grid(self.model)
+        self.grid.selectionModel().selectionChanged.connect(self.on_select)
+        sp.addWidget(self.grid)
+        side = QWidget(); sl = QVBoxLayout(side)
+        self.preview = QLabel(); self.preview.setMinimumSize(300, 240); self.preview.setAlignment(Qt.AlignCenter); self.preview.setAccessibleName("Photo preview")
+        self.detail = QLabel(); self.detail.setWordWrap(True); self.detail.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        sl.addWidget(self.preview, 1); sl.addWidget(self.detail)
+        r = QHBoxLayout()
+        self.inc = btn("Include (I)", lambda: self.decide("include"), True); self.exc = btn("Exclude (X)", lambda: self.decide("exclude"))
+        r.addWidget(self.inc); r.addWidget(self.exc); sl.addLayout(r)
+        self.keep = btn("Keep this one, exclude the others in its group", self.keep_one)
+        self.trash = btn("Send excluded duplicates to the Recycle Bin...", self.trash_dups)
+        self.all_ok = btn("Include all photos with no flags", self.approve_all)
+        for w in (self.keep, self.trash, self.all_ok):
+            sl.addWidget(w)
+        sp.addWidget(side); sp.setStretchFactor(0, 3); sp.setStretchFactor(1, 2)
+        l.addWidget(sp, 1)
+        QShortcut(QKeySequence("I"), self.grid, activated=lambda: self.decide("include"))
+        QShortcut(QKeySequence("X"), self.grid, activated=lambda: self.decide("exclude"))
+        self.empty = empty_state("")
+        l.addWidget(self.empty)
+
+    def refresh(self):
+        self.load()
+
+    def query(self):
+        v = self.view.currentText()
+        base = f"SELECT p.id FROM photos p WHERE {VISIBLE}"
+        order = " ORDER BY p.path"
+        if v == "Needs review":
+            base += " AND p.decision IS NULL AND p.id IN (SELECT photo_id FROM flags)"
+        elif v.startswith("Duplicates"):
+            base = f"SELECT p.id FROM photos p JOIN dupgroups d ON d.photo_id=p.id WHERE {VISIBLE}"; order = " ORDER BY d.grp, d.keeper DESC"
+        elif v == "Ready to approve":
+            base += " AND p.decision IS NULL AND p.id NOT IN (SELECT photo_id FROM flags)"
+        elif v == "Included":
+            base += " AND p.decision='include'"
+        elif v == "Excluded":
+            base += " AND p.decision='exclude'"
+        code = self.flag.currentData()
+        if code:
+            base += f" AND p.id IN (SELECT photo_id FROM flags WHERE code='{code}')"
+        return [r["id"] for r in self.db.all(base + order)]
+
+    def load(self):
+        ids = self.query()
+        self.model.set_ids(ids)
+        self.count.setText(f"{len(ids)} photos")
+        total = self.db.one(f"SELECT COUNT(*) c FROM photos p WHERE {VISIBLE}")["c"]
+        self.empty.setText("" if ids else ("No photos yet. Choose a folder and scan it first." if not total else "Nothing here. Try another view."))
+        self.empty.setVisible(not ids)
+        n = self.db.one(f"SELECT COUNT(*) c FROM photos p WHERE {VISIBLE} AND p.decision IS NULL AND p.id NOT IN (SELECT photo_id FROM flags)")["c"]
+        self.all_ok.setText(f"Include all {n} photos with no flags"); self.all_ok.setEnabled(n > 0)
+        self.on_select()
+
+    def sel(self):
+        return selected_ids(self.grid)
+
+    def on_select(self, *_):
+        ids = self.sel()
+        for w in (self.inc, self.exc):
+            w.setEnabled(bool(ids))
+        g = self.db.one("SELECT grp FROM dupgroups WHERE photo_id=?", (ids[-1],)) if ids else None
+        self.keep.setEnabled(bool(g) and len(ids) == 1)
+        self.trash.setEnabled(self.db.one("SELECT 1 FROM photos p JOIN dupgroups d ON d.photo_id=p.id WHERE p.decision='exclude' AND d.keeper=0 AND p.missing=0") is not None)
+        if not ids:
+            self.preview.clear(); self.detail.setText("Select a photo to see why it was flagged."); return
+        pid = ids[-1]
+        try:
+            pm = QPixmap(preview_path(self.db, pid))
+            self.preview.setPixmap(pm.scaled(self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        except Exception as e:
+            self.preview.setText("Could not open this photo.")
+        p = self.db.one("SELECT * FROM photos WHERE id=?", (pid,))
+        fl = review.flags_of(self.db, pid)
+        txt = f"<b>{os.path.basename(p['path'])}</b><br>{p['width']}x{p['height']}, {p['size'] / 1e6:.1f} MB, {p['taken'] or 'no date'}<br>{p['path']}<br>"
+        txt += "<br>".join(f"&bull; {f['reason']}" for f in fl) if fl else "No flags."
+        if len(ids) > 1:
+            txt = f"{len(ids)} photos selected.<br><br>" + txt
+        self.detail.setText(txt)
+
+    def decide(self, what):
+        ids = self.sel()
+        if not ids:
+            return
+        row = self.grid.currentIndex().row()
+        review.set_decision(self.db, ids, what)
+        people.assign_pending(self.db) if what == "include" else None
+        self.win.refresh_all(skip=self)
+        self.load()
+        if self.model.rowCount():
+            self.grid.setCurrentIndex(self.model.index(min(row, self.model.rowCount() - 1)))
+
+    def approve_all(self):
+        n = review.approve_unflagged(self.db)
+        people.assign_pending(self.db)
+        self.win.statusBar().showMessage(f"Included {n} photos", 5000)
+        self.win.refresh_all()
+
+    def keep_one(self):
+        ids = self.sel()
+        if ids:
+            others = review.choose_keeper(self.db, ids[0])
+            self.win.statusBar().showMessage(f"Kept this photo. {len(others)} others excluded (files untouched).", 6000)
+            self.win.refresh_all()
+
+    def trash_dups(self):
+        rows = self.db.all("SELECT p.id,p.path FROM photos p JOIN dupgroups d ON d.photo_id=p.id WHERE p.decision='exclude' AND d.keeper=0 AND p.missing=0")
+        if not rows:
+            return
+        sample = "\n".join(os.path.basename(r["path"]) for r in rows[:8]) + ("\n..." if len(rows) > 8 else "")
+        if confirm(self, "Send to Recycle Bin", f"Send these {len(rows)} excluded duplicate files to the Recycle Bin? You can restore them from there.\n\n{sample}", "Send to Recycle Bin"):
+            try:
+                review.trash(self.db, [r["id"] for r in rows])
+            except Exception as e:
+                error(self, "Could not use the Recycle Bin", str(e))
+            self.win.refresh_all()
+
+
+class PeoplePage(Page):
+    UNCLEAR = -1
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.model = FaceModel(self.db)
+        self.cur = None
+        l = QVBoxLayout(self)
+        l.addWidget(heading("People", "Name each group and fix mistakes. Matching is a guess, so uncertain faces wait here for you instead of being sorted silently."))
+        sp = QSplitter()
+        left = QWidget(); ll = QVBoxLayout(left); ll.setContentsMargins(0, 0, 0, 0)
+        self.lst = QListWidget(); self.lst.setIconSize(QSize(48, 48)); self.lst.setAccessibleName("People")
+        self.lst.currentItemChanged.connect(self.pick)
+        ll.addWidget(self.lst)
+        sp.addWidget(left)
+        right = QWidget(); rl = QVBoxLayout(right); rl.setContentsMargins(0, 0, 0, 0)
+        row = QHBoxLayout()
+        self.name = QLineEdit(); self.name.setPlaceholderText("Type a name"); self.name.setAccessibleName("Person name"); self.name.editingFinished.connect(self.rename)
+        self.merge_c = QComboBox(); self.merge_c.setAccessibleName("Merge into")
+        self.merge_b = btn("Merge into...", self.merge)
+        row.addWidget(QLabel("Name")); row.addWidget(self.name, 1); row.addWidget(self.merge_c); row.addWidget(self.merge_b)
+        rl.addLayout(row)
+        self.banner = QFrame(); bl = QHBoxLayout(self.banner); self.banner_t = QLabel("A clearer portrait is available."); bl.addWidget(self.banner_t, 1)
+        self.banner_b = btn("Use it", self.use_suggested); bl.addWidget(self.banner_b); self.banner.setObjectName("note"); rl.addWidget(self.banner)
+        self.grid = make_grid(self.model, 130)
+        self.grid.selectionModel().selectionChanged.connect(self.update_buttons)
+        rl.addWidget(self.grid, 1)
+        act = QHBoxLayout()
+        self.b_conf = btn("Yes, this person", self.confirm_sel, True)
+        self.b_rej = btn("Not this person", self.reject_sel)
+        self.b_unc = btn("Unclear", self.unclear_sel, tip="Leave this face out of all albums")
+        self.b_prof = btn("Use as profile picture", self.profile_sel)
+        self.b_split = btn("Split into new person", self.split_sel)
+        self.move_c = QComboBox(); self.move_c.setAccessibleName("Move to")
+        self.b_move = btn("Move to...", self.move_sel)
+        for w in (self.b_conf, self.b_rej, self.b_unc, self.b_prof, self.b_split, self.move_c, self.b_move):
+            act.addWidget(w)
+        rl.addLayout(act)
+        self.note = QLabel(); self.note.setWordWrap(True); self.note.setObjectName("muted")
+        rl.addWidget(self.note)
+        sp.addWidget(right); sp.setStretchFactor(1, 3)
+        l.addWidget(sp, 1)
+        self.empty = empty_state("")
+        l.addWidget(self.empty)
+
+    def label(self, r):
+        return r["name"] or f"Unnamed person {r['id']}"
+
+    def face_ids(self, pid):
+        if pid == self.UNCLEAR:
+            q = f"SELECT f.id FROM faces f JOIN photos p ON p.id=f.photo_id WHERE f.state='unclear' AND p.decision='include' AND {VISIBLE}"
+            return [r["id"] for r in self.db.all(q)]
+        q = f"""SELECT f.id FROM faces f JOIN photos p ON p.id=f.photo_id WHERE f.person_id=? AND f.state!='unclear' AND p.decision='include' AND {VISIBLE}
+                ORDER BY CASE f.state WHEN 'uncertain' THEN 0 ELSE 1 END, f.quality DESC"""
+        return [r["id"] for r in self.db.all(q, (pid,))]
+
+    def refresh(self):
+        keep = self.cur
+        self.lst.blockSignals(True)
+        self.lst.clear()
+        n_unc = len(self.face_ids(self.UNCLEAR))
+        rows = []
+        for p in self.db.all("SELECT id,name,profile_face FROM people ORDER BY name='' , name, id"):
+            ids = self.face_ids(p["id"])
+            if not ids and not p["name"]:
+                continue
+            unc = self.db.one(f"SELECT COUNT(*) c FROM faces WHERE person_id=? AND state='uncertain'", (p["id"],))["c"]
+            rows.append((p, len(ids), unc))
+        for p, n, unc in rows:
+            it = QListWidgetItem(f"{self.label(p)}\n{len(people.album(self.db, p["id"]))} photo(s)" + (f", {unc} to check" if unc else ""))
+            it.setData(Qt.UserRole, p["id"])
+            fid = p["profile_face"] or (self.face_ids(p["id"]) or [None])[0]
+            if fid:
+                try:
+                    it.setIcon(QIcon(pixmap(face_crop_path(self.db, fid), f"f{fid}")))
+                except Exception:
+                    pass
+            self.lst.addItem(it)
+        if n_unc:
+            it = QListWidgetItem(f"Marked unclear\n{n_unc} faces"); it.setData(Qt.UserRole, self.UNCLEAR); self.lst.addItem(it)
+        self.lst.blockSignals(False)
+        self.empty.setVisible(self.lst.count() == 0)
+        has_model = bool(self.win.engine)
+        self.empty.setText("" if self.lst.count() else ("Include some photos in Review and faces will be grouped here." if has_model else "Face models are missing, so faces cannot be grouped. See the README (tools\\fetch_models.py)."))
+        target = keep
+        for i in range(self.lst.count()):
+            if self.lst.item(i).data(Qt.UserRole) == target:
+                self.lst.setCurrentRow(i); break
+        else:
+            if self.lst.count():
+                self.lst.setCurrentRow(0)
+        self.pick(self.lst.currentItem())
+
+    def pick(self, it, *_):
+        self.cur = it.data(Qt.UserRole) if it else None
+        self.model.set_ids(self.face_ids(self.cur) if self.cur is not None else [])
+        names = [(p["id"], self.label(p)) for p in self.db.all("SELECT id,name FROM people ORDER BY name,id") if p["id"] != self.cur]
+        for c in (self.merge_c, self.move_c):
+            c.clear()
+            for i, n in names:
+                c.addItem(n, i)
+        self.move_c.insertItem(0, "A new person", 0)
+        self.move_c.setCurrentIndex(0)
+        p = self.db.one("SELECT * FROM people WHERE id=?", (self.cur,)) if self.cur and self.cur > 0 else None
+        self.name.setEnabled(bool(p)); self.name.setText(p["name"] if p else "")
+        self.merge_c.setEnabled(bool(p)); self.merge_b.setEnabled(bool(p))
+        sug = people.suggest_profile(self.db, p["id"]) if p else None
+        self.banner.setVisible(bool(sug)); self._sug = sug
+        self.update_buttons()
+
+    def sel(self):
+        return selected_ids(self.grid)
+
+    def update_buttons(self, *_):
+        s = bool(self.sel())
+        real = self.cur is not None and self.cur > 0
+        for b in (self.b_conf, self.b_rej, self.b_unc, self.b_prof, self.b_split):
+            b.setEnabled(s and real)
+        self.b_move.setEnabled(s)
+
+    def changed(self, msg=""):
+        self.note.setText(msg)
+        self.win.refresh_all(skip=self)
+        self.refresh()
+
+    def rename(self):
+        if self.cur and self.cur > 0:
+            p = self.db.one("SELECT name FROM people WHERE id=?", (self.cur,))
+            if p and p["name"] != self.name.text().strip():
+                people.rename(self.db, self.cur, self.name.text()); self.changed("Saved.")
+
+    def merge(self):
+        t = self.merge_c.currentData()
+        if t and confirm(self, "Merge people", f"Move all faces from this group into \"{self.merge_c.currentText()}\"?", "Merge"):
+            people.merge(self.db, self.cur, t); self.cur = t; self.changed("Merged.")
+
+    def confirm_sel(self):
+        for f in self.sel():
+            self.db.q("UPDATE faces SET state='confirmed' WHERE id=?", (f,)); self.db.log("confirm", f)
+        self.db.commit(); people.reevaluate(self.db)
+        p = self.db.one("SELECT profile_face FROM people WHERE id=?", (self.cur,))
+        if p and not p["profile_face"] and self.sel():
+            people.set_profile(self.db, self.cur, self.sel()[0])
+        self.changed("Confirmed. Look-alikes waiting for review were checked again using this.")
+
+    def reject_sel(self):
+        dest = None
+        for f in self.sel():
+            dest = people.reject(self.db, f)
+        d = self.db.one("SELECT name FROM people WHERE id=?", (dest,)) if dest else None
+        where = f'"{d["name"]}"' if d and d["name"] else "another group"
+        self.changed(f"Moved out. It now sits in {where}; please check it there.")
+
+    def unclear_sel(self):
+        for f in self.sel():
+            people.mark_unclear(self.db, f)
+        self.changed("Marked unclear and left out of albums.")
+
+    def profile_sel(self):
+        s = self.sel()
+        if s:
+            people.set_profile(self.db, self.cur, s[0]); self.changed("Profile picture set.")
+
+    def split_sel(self):
+        s = self.sel()
+        if s:
+            self.cur = people.split(self.db, s); self.changed("Split into a new person.")
+
+    def move_sel(self):
+        t = self.move_c.currentData()
+        if not t:
+            ids = self.sel()
+            t = people.split(self.db, ids); self.cur = t
+        else:
+            people.move(self.db, self.sel(), t)
+        self.changed("Moved. Faces you move are treated as confirmed.")
+
+    def use_suggested(self):
+        people.set_profile(self.db, self.cur, self._sug); self.changed("Profile picture updated.")
+
+
+class LibraryPage(Page):
+    def __init__(self, win):
+        super().__init__(win)
+        self._building = True  # filters fire signals while being built
+        self.model = PhotoModel(self.db)
+        l = QVBoxLayout(self)
+        l.addWidget(heading("Library", "Browse by person, date, folder, collection and status. Search by a person's name, file name or folder."))
+        f = QHBoxLayout()
+        self.q = QLineEdit(); self.q.setPlaceholderText("Search"); self.q.setClearButtonEnabled(True); self.q.setAccessibleName("Search")
+        self.q.returnPressed.connect(self.load)
+        self.person = QComboBox(); self.date = QComboBox(); self.folder = QComboBox(); self.status = QComboBox()
+        for c, n in ((self.person, "Person"), (self.date, "Month"), (self.folder, "Folder or collection"), (self.status, "Status")):
+            c.setAccessibleName(n); c.currentIndexChanged.connect(self.load)
+        self.status.addItems(["Any status", "Included", "Excluded", "Needs review", "Ready to approve", "In duplicate groups"])
+        for w in (self.q, self.person, self.date, self.folder, self.status):
+            f.addWidget(w, 2 if w is self.q else 1)
+        l.addLayout(f)
+        cr = QHBoxLayout()
+        self.count = QLabel()
+        cr.addWidget(self.count); cr.addStretch()
+        self.col_c = QComboBox(); self.col_c.setAccessibleName("Collection")
+        for t, s in (("New collection...", self.new_col), ("Rename", self.rename_col), ("Delete collection", self.del_col)):
+            pass
+        cr.addWidget(btn("New collection...", self.new_col)); cr.addWidget(btn("Rename collection", self.rename_col)); cr.addWidget(btn("Delete collection", self.del_col))
+        l.addLayout(cr)
+        sp = QSplitter()
+        self.grid = make_grid(self.model)
+        self.grid.selectionModel().selectionChanged.connect(self.on_select)
+        sp.addWidget(self.grid)
+        side = QWidget(); sl = QVBoxLayout(side)
+        self.preview = QLabel(); self.preview.setMinimumSize(280, 220); self.preview.setAlignment(Qt.AlignCenter)
+        self.detail = QLabel(); self.detail.setWordWrap(True); self.detail.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        sl.addWidget(self.preview, 1); sl.addWidget(self.detail)
+        r = QHBoxLayout()
+        self.add_c = QComboBox(); self.add_c.setAccessibleName("Add selected photos to")
+        r.addWidget(self.add_c); r.addWidget(btn("Add selected", self.add_to_col)); sl.addLayout(r)
+        self.rm_b = btn("Remove selected from this collection", self.rm_from_col); sl.addWidget(self.rm_b)
+        sl.addWidget(btn("Hide selected from the app", self.hide, tip="Nothing is deleted. Restore them under Privacy."))
+        self.board_sel = btn("Make a vision board from selected", lambda: self.board(True), True)
+        self.board_all = btn("Make a vision board from all shown", lambda: self.board(False))
+        sl.addWidget(self.board_sel); sl.addWidget(self.board_all)
+        sp.addWidget(side); sp.setStretchFactor(0, 3); sp.setStretchFactor(1, 2)
+        l.addWidget(sp, 1)
+        self.empty = empty_state("")
+        l.addWidget(self.empty)
+        self._building = False
+
+    def refresh(self):
+        self._building = True
+        keep = [c.currentData() for c in (self.person, self.date, self.folder)]
+        for c in (self.person, self.date, self.folder, self.add_c):
+            c.blockSignals(True); c.clear()
+        self.person.addItem("Anyone", None)
+        for p in self.db.all("SELECT id,name FROM people WHERE name!='' ORDER BY name"):
+            self.person.addItem(p["name"], p["id"])
+        self.date.addItem("Any date", None)
+        for r in self.db.all(f"SELECT DISTINCT substr(taken,1,7) m FROM photos p WHERE {VISIBLE} AND taken IS NOT NULL ORDER BY m DESC"):
+            self.date.addItem(r["m"], r["m"])
+        self.folder.addItem("All folders", None)
+        dirs = sorted({os.path.dirname(r["path"]) for r in self.db.all(f"SELECT path FROM photos p WHERE {VISIBLE}")})[:300]
+        for d in dirs:
+            self.folder.addItem(d, ("dir", d))
+        for c in self.db.all("SELECT id,name FROM collections ORDER BY name"):
+            self.folder.addItem("Collection: " + c["name"], ("col", c["id"])); self.add_c.addItem(c["name"], c["id"])
+        for c, k in zip((self.person, self.date, self.folder), keep):
+            i = c.findData(k)
+            c.setCurrentIndex(max(0, i))
+        for c in (self.person, self.date, self.folder, self.add_c):
+            c.blockSignals(False)
+        self._building = False
+        self.load()
+
+    def where(self):
+        w, a, join = [VISIBLE], [], ""
+        t = self.q.text().strip()
+        if t:
+            w.append("(p.path LIKE ? OR p.id IN (SELECT f.photo_id FROM faces f JOIN people pe ON pe.id=f.person_id WHERE pe.name LIKE ? AND f.state IN ('auto','confirmed')))")
+            a += [f"%{t}%", f"%{t}%"]
+        if self.person.currentData():
+            w.append("p.id IN (SELECT f.photo_id FROM faces f WHERE f.person_id=? AND f.state IN ('auto','confirmed'))"); a.append(self.person.currentData())
+        if self.date.currentData():
+            w.append("p.taken LIKE ?"); a.append(self.date.currentData() + "%")
+        fd = self.folder.currentData()
+        if fd and fd[0] == "dir":
+            w.append("p.path LIKE ?"); a.append(fd[1] + os.sep + "%")
+        elif fd and fd[0] == "col":
+            w.append("p.id IN (SELECT photo_id FROM collection_photos WHERE collection_id=?)"); a.append(fd[1])
+        s = self.status.currentText()
+        if s == "Included": w.append("p.decision='include'")
+        elif s == "Excluded": w.append("p.decision='exclude'")
+        elif s == "Needs review": w.append("p.decision IS NULL AND p.id IN (SELECT photo_id FROM flags)")
+        elif s == "Ready to approve": w.append("p.decision IS NULL AND p.id NOT IN (SELECT photo_id FROM flags)")
+        elif s == "In duplicate groups": w.append("p.id IN (SELECT photo_id FROM dupgroups)")
+        return " AND ".join(w), a
+
+    def load(self, *_):
+        if self._building:
+            return
+        w, a = self.where()
+        ids = [r["id"] for r in self.db.all(f"SELECT p.id FROM photos p WHERE {w} ORDER BY p.taken, p.path", a)]
+        self.model.set_ids(ids)
+        self.count.setText(f"{len(ids)} photos")
+        total = self.db.one(f"SELECT COUNT(*) c FROM photos p WHERE {VISIBLE}")["c"]
+        self.empty.setVisible(not ids)
+        self.empty.setText("No photos yet. Choose a folder and scan it first." if not total else "No photos match. Clear a filter to see more.")
+        self.rm_b.setVisible(bool(self.folder.currentData() and self.folder.currentData()[0] == "col"))
+        self.on_select()
+
+    def sel(self):
+        return selected_ids(self.grid)
+
+    def on_select(self, *_):
+        ids = self.sel()
+        self.board_sel.setEnabled(bool(ids)); self.board_all.setEnabled(self.model.rowCount() > 0)
+        if not ids:
+            self.preview.clear(); self.detail.setText(""); return
+        pid = ids[-1]
+        try:
+            self.preview.setPixmap(QPixmap(preview_path(self.db, pid)).scaled(self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        except Exception:
+            self.preview.setText("Could not open this photo.")
+        p = self.db.one("SELECT * FROM photos WHERE id=?", (pid,))
+        ppl = ", ".join(r["name"] or "Unnamed" for r in self.db.all("SELECT DISTINCT pe.name FROM people pe JOIN faces f ON f.person_id=pe.id WHERE f.photo_id=? AND f.state IN ('auto','confirmed')", (pid,)))
+        self.detail.setText(f"<b>{os.path.basename(p['path'])}</b><br>{p['width']}x{p['height']}, {p['size'] / 1e6:.1f} MB<br>Date: {p['taken'] or 'unknown'}<br>People: {ppl or 'none'}<br>{p['path']}")
+
+    def new_col(self):
+        n, ok = QInputDialog.getText(self, "New collection", "Name:")
+        if ok and n.strip():
+            try:
+                cid = self.db.q("INSERT INTO collections(name) VALUES(?)", (n.strip(),)).lastrowid
+            except Exception:
+                error(self, "Name in use", "A collection with that name already exists."); return
+            for pid in self.sel():
+                self.db.q("INSERT OR IGNORE INTO collection_photos VALUES(?,?)", (cid, pid))
+            self.db.commit(); self.win.refresh_all()
+
+    def cur_col(self):
+        fd = self.folder.currentData()
+        return fd[1] if fd and fd[0] == "col" else None
+
+    def rename_col(self):
+        c = self.cur_col()
+        if not c:
+            info(self, "Collections", "Choose a collection in the folder list first."); return
+        n, ok = QInputDialog.getText(self, "Rename collection", "New name:")
+        if ok and n.strip():
+            self.db.q("UPDATE collections SET name=? WHERE id=?", (n.strip(), c)); self.db.commit(); self.win.refresh_all()
+
+    def del_col(self):
+        c = self.cur_col()
+        if c and confirm(self, "Delete collection", "Delete this collection? The photos stay where they are.", "Delete"):
+            self.db.q("DELETE FROM collections WHERE id=?", (c,)); self.db.q("DELETE FROM collection_photos WHERE collection_id=?", (c,)); self.db.commit(); self.win.refresh_all()
+
+    def add_to_col(self):
+        c = self.add_c.currentData()
+        if not c:
+            info(self, "Collections", "Create a collection first."); return
+        for pid in self.sel():
+            self.db.q("INSERT OR IGNORE INTO collection_photos VALUES(?,?)", (c, pid))
+        self.db.commit(); self.win.statusBar().showMessage("Added.", 4000)
+
+    def rm_from_col(self):
+        c = self.cur_col()
+        for pid in self.sel():
+            self.db.q("DELETE FROM collection_photos WHERE collection_id=? AND photo_id=?", (c, pid))
+        self.db.commit(); self.load()
+
+    def hide(self):
+        ids = self.sel()
+        if ids and confirm(self, "Hide photos", f"Hide {len(ids)} photos from the app? Files are not touched. You can restore them under Privacy.", "Hide"):
+            self.db.con.executemany("UPDATE photos SET hidden=1 WHERE id=?", [(i,) for i in ids]); self.db.commit(); review.recompute(self.db); self.win.refresh_all()
+
+    def board(self, selected):
+        ids = self.sel() if selected else self.model.ids
+        if ids:
+            self.win.make_board(list(ids))
