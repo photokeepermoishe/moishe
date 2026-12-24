@@ -1,9 +1,11 @@
 """Main window: sidebar, pages, startup recovery."""
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QPalette, QColor
+from PySide6.QtCore import QSize
+from PySide6.QtGui import QPalette, QColor, QPixmap, QPainter, QIcon, QFont
 from PySide6.QtWidgets import QMainWindow, QWidget, QHBoxLayout, QListWidget, QListWidgetItem, QStackedWidget, QLabel, QVBoxLayout, QApplication
 from .. import export, review
 from .common import confirm, info
+from ..paths import resource
 from .pages_a import ImportPage, ReviewPage, PeoplePage, LibraryPage, VISIBLE
 from .pages_b import ExportPage, PrivacyPage
 from .board_editor import BoardsPage
@@ -11,29 +13,80 @@ from .board_editor import BoardsPage
 NAMES = ["Import", "Review", "People", "Library", "Export", "Vision boards", "Privacy"]
 
 
-def stylesheet(app):
-    pal = app.palette()
-    txt, base, win = pal.color(QPalette.WindowText), pal.color(QPalette.Base), pal.color(QPalette.Window)
-    mix = lambda a, b, t: QColor(int(a.red() * t + b.red() * (1 - t)), int(a.green() * t + b.green() * (1 - t)), int(a.blue() * t + b.blue() * (1 - t))).name()
-    muted = mix(txt, win, 0.68)
-    dark = win.lightness() < 128
-    acc = "#5ccfbf" if dark else "#0b6b60"
-    acc_text = "#05201c" if dark else "#ffffff"
+PAGE_COLORS = {"Import": "#16b2a0", "Review": "#ff9f1c", "People": "#7c5cff", "Library": "#2d9cdb", "Export": "#27ae60", "Vision boards": "#ff5d8f", "Privacy": "#5b6b7a"}
+TEAL, DEEP, CORAL, AMBER = "#0fa392", "#0a3f5c", "#ff7060", "#ffc440"
+
+
+def apply_theme(app):
+    """One fixed, colourful light theme, so it looks the same whatever the Windows light/dark setting is."""
+    pal = QPalette()
+    for role, col in ((QPalette.Window, "#eef5f5"), (QPalette.WindowText, "#12303a"), (QPalette.Base, "#ffffff"), (QPalette.AlternateBase, "#e4f0f0"),
+                      (QPalette.Text, "#12303a"), (QPalette.Button, "#ffffff"), (QPalette.ButtonText, "#12303a"), (QPalette.Highlight, TEAL),
+                      (QPalette.HighlightedText, "#ffffff"), (QPalette.ToolTipBase, "#fffbe6"), (QPalette.ToolTipText, "#12303a"),
+                      (QPalette.PlaceholderText, "#6b8791"), (QPalette.Link, "#0a6aa1")):
+        pal.setColor(role, QColor(col))
+    pal.setColor(QPalette.Disabled, QPalette.Text, QColor("#8aa0a8"))
+    pal.setColor(QPalette.Disabled, QPalette.ButtonText, QColor("#8aa0a8"))
+    app.setPalette(pal)
+    app.setStyleSheet(stylesheet(app))
+
+
+def stylesheet(app=None):
     return f"""
-    #h1 {{ font-size: 22px; font-weight: 700; }}
-    #muted {{ color: {muted}; }}
-    #warn {{ color: {'#ffcf7a' if dark else '#8a4b00'}; }}
-    #note {{ background: {'#3a2a0b' if dark else '#ffecc7'}; border-radius: 6px; }}
-    #sidebar {{ background: {mix(txt, win, 0.06)}; border: none; font-size: 15px; padding: 6px; }}
-    #sidebar::item {{ padding: 10px 14px; border-radius: 6px; }}
-    #sidebar::item:selected {{ background: {acc}; color: {acc_text}; }}
-    QPushButton {{ padding: 6px 12px; min-height: 22px; }}
-    QPushButton#primary {{ background: {acc}; color: {acc_text}; border: 1px solid {acc}; border-radius: 5px; font-weight: 600; }}
-    QPushButton#primary:disabled {{ background: {mix(txt, win, 0.15)}; color: {muted}; border-color: transparent; }}
-    QPushButton:focus, QLineEdit:focus, QComboBox:focus, QListView:focus {{ border: 2px solid {acc}; }}
-    QProgressBar {{ text-align: center; border: 1px solid {mix(txt, win, 0.3)}; border-radius: 4px; min-height: 18px; }}
-    QProgressBar::chunk {{ background: {acc}; }}
+    QMainWindow, QStackedWidget > QWidget {{ background: #eef5f5; }}
+    QLabel {{ color: #12303a; }}
+    #h1 {{ font-size: 24px; font-weight: 800; color: {DEEP}; }}
+    #muted {{ color: #52707a; }}
+    #warn {{ color: #8a4b00; background: #fff1cf; border-radius: 6px; padding: 8px; }}
+    #note {{ background: #fff1cf; border: 1px solid #f2d48a; border-radius: 8px; padding: 4px; }}
+    #brand {{ background: transparent; }}
+    #brandname {{ color: white; font-size: 18px; font-weight: 800; }}
+    #brandsub {{ color: #9fe3da; font-size: 11px; }}
+    #sidewrap {{ background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #0fa392, stop:1 #0a3f5c); }}
+    #sidebar {{ background: transparent; border: none; font-size: 15px; font-weight: 600; color: white; outline: none; padding: 4px; }}
+    #sidebar::item {{ padding: 9px 10px; margin: 2px 4px; border-radius: 9px; color: #e8fbf8; }}
+    #sidebar::item:hover {{ background: rgba(255,255,255,0.14); }}
+    #sidebar::item:selected {{ background: white; color: {DEEP}; }}
+    QPushButton {{ background: white; color: #12303a; border: 1px solid #b9d3d6; border-radius: 8px; padding: 7px 14px; min-height: 22px; }}
+    QPushButton:hover {{ background: #e3f6f3; border-color: {TEAL}; }}
+    QPushButton:pressed {{ background: #cdeee9; }}
+    QPushButton:disabled {{ background: #e6eeee; color: #8aa0a8; border-color: #d5e2e3; }}
+    QPushButton#primary {{ background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #17b8a6, stop:1 #0c8f81); color: white; border: 1px solid #0a7d71; font-weight: 700; }}
+    QPushButton#primary:hover {{ background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #22cbb8, stop:1 #0fa392); }}
+    QPushButton#primary:disabled {{ background: #bcd6d3; color: #f1f7f7; border-color: #bcd6d3; }}
+    QPushButton:focus, QLineEdit:focus, QComboBox:focus, QListView:focus, QListWidget:focus, QTreeWidget:focus {{ border: 2px solid {CORAL}; }}
+    QLineEdit, QComboBox, QSpinBox, QPlainTextEdit {{ background: white; border: 1px solid #b9d3d6; border-radius: 8px; padding: 6px 8px; min-height: 22px; selection-background-color: {TEAL}; }}
+    QComboBox QAbstractItemView {{ background: white; selection-background-color: {TEAL}; selection-color: white; }}
+    QListView, QListWidget, QTreeWidget, QTableWidget {{ background: white; border: 1px solid #c8dcde; border-radius: 10px; alternate-background-color: #f1f8f8; }}
+    QListView::item:selected, QListWidget::item:selected, QTreeWidget::item:selected {{ background: {TEAL}; color: white; border-radius: 6px; }}
+    QListView::item:hover:!selected {{ background: #e3f6f3; border-radius: 6px; }}
+    QHeaderView::section {{ background: #dff0ef; color: {DEEP}; border: none; padding: 6px; font-weight: 700; }}
+    QProgressBar {{ background: white; text-align: center; border: 1px solid #b9d3d6; border-radius: 9px; min-height: 18px; color: {DEEP}; font-weight: 600; }}
+    QProgressBar::chunk {{ border-radius: 8px; background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #17b8a6, stop:1 {AMBER}); }}
+    QSlider::groove:horizontal {{ height: 6px; background: #cfe3e4; border-radius: 3px; }}
+    QSlider::handle:horizontal {{ background: {CORAL}; width: 18px; margin: -7px 0; border-radius: 9px; }}
+    QSlider::sub-page:horizontal {{ background: {TEAL}; border-radius: 3px; }}
+    QRadioButton, QCheckBox {{ spacing: 8px; color: #12303a; }}
+    QScrollBar:vertical {{ background: transparent; width: 12px; }}
+    QScrollBar::handle:vertical {{ background: #b3cfd2; border-radius: 6px; min-height: 30px; }}
+    QScrollBar:horizontal {{ background: transparent; height: 12px; }}
+    QScrollBar::handle:horizontal {{ background: #b3cfd2; border-radius: 6px; min-width: 30px; }}
+    QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
+    QStatusBar {{ background: #dff0ef; color: {DEEP}; }}
+    QSplitter::handle {{ background: #cfe3e4; }}
+    QToolTip {{ background: #fffbe6; color: #12303a; border: 1px solid #e0c870; padding: 4px; }}
+    QMessageBox {{ background: white; }}
     """
+
+
+def page_icon(name):
+    """A small coloured rounded square with the section's letter, used in the sidebar."""
+    pm = QPixmap(40, 40); pm.fill(Qt.transparent)
+    p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
+    p.setBrush(QColor(PAGE_COLORS[name])); p.setPen(Qt.NoPen); p.drawRoundedRect(2, 2, 36, 36, 10, 10)
+    f = QFont("Segoe UI"); f.setBold(True); f.setPixelSize(22); p.setFont(f); p.setPen(QColor("white"))
+    p.drawText(pm.rect(), Qt.AlignCenter, name[0]); p.end()
+    return QIcon(pm)
 
 
 class MainWindow(QMainWindow):
@@ -41,18 +94,26 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.db, self.engine, self.engine_note = db, engine, engine_note
         self.setWindowTitle("Photo Keeper")
+        self.setWindowIcon(QIcon(str(resource("assets/icon.png"))))
         self.resize(1280, 820)
         self.check_engine()
         root = QWidget(); h = QHBoxLayout(root); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(0)
-        self.side = QListWidget(); self.side.setObjectName("sidebar"); self.side.setFixedWidth(190); self.side.setAccessibleName("Sections")
+        self.side = QListWidget(); self.side.setObjectName("sidebar"); self.side.setAccessibleName("Sections"); self.side.setIconSize(QSize(26, 26))
+        wrap = QWidget(); wrap.setObjectName("sidewrap"); wrap.setFixedWidth(220); wl = QVBoxLayout(wrap); wl.setContentsMargins(8, 14, 8, 10)
+        brand = QWidget(); brand.setObjectName("brand"); bl = QHBoxLayout(brand); bl.setContentsMargins(8, 0, 8, 8)
+        logo = QLabel(); logo.setPixmap(QPixmap(str(resource("assets/icon.png"))).scaled(44, 44, Qt.KeepAspectRatio, Qt.SmoothTransformation)); logo.setAccessibleName("Photo Keeper logo")
+        names = QVBoxLayout(); names.setSpacing(0)
+        n1 = QLabel("Photo Keeper"); n1.setObjectName("brandname"); n2 = QLabel("Private. On your PC."); n2.setObjectName("brandsub")
+        names.addWidget(n1); names.addWidget(n2); bl.addWidget(logo); bl.addLayout(names); bl.addStretch()
+        wl.addWidget(brand); wl.addWidget(self.side, 1)
         self.stack = QStackedWidget()
         self.pages = {"Import": ImportPage(self), "Review": ReviewPage(self), "People": PeoplePage(self), "Library": LibraryPage(self),
                       "Export": ExportPage(self), "Vision boards": BoardsPage(self), "Privacy": PrivacyPage(self)}
         for n in NAMES:
-            self.side.addItem(QListWidgetItem(n)); w = QWidget(); l = QVBoxLayout(w); l.addWidget(self.pages[n]); self.stack.addWidget(w)
+            it = QListWidgetItem(page_icon(n), n); self.side.addItem(it); w = QWidget(); l = QVBoxLayout(w); l.addWidget(self.pages[n]); self.stack.addWidget(w)
         self.dirty = set(NAMES)
         self.side.currentRowChanged.connect(self.on_page)
-        h.addWidget(self.side); h.addWidget(self.stack, 1)
+        h.addWidget(wrap); h.addWidget(self.stack, 1)
         self.setCentralWidget(root)
         self.statusBar().showMessage("Ready. Everything stays on this computer.")
         last = self.db.get("last_page", "Import")

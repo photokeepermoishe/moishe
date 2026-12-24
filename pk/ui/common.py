@@ -2,7 +2,7 @@
 import os
 from PySide6.QtCore import QAbstractListModel, QModelIndex, Qt, QThread, Signal, QSize, QObject
 from PySide6.QtGui import QPixmap, QPixmapCache, QColor, QIcon
-from PySide6.QtWidgets import QListView, QAbstractItemView, QMessageBox, QLabel, QWidget, QVBoxLayout, QPushButton, QHBoxLayout
+from PySide6.QtWidgets import QListView, QAbstractItemView, QMessageBox, QLabel, QWidget, QVBoxLayout, QPushButton, QHBoxLayout, QFrame
 from PIL import Image
 from .. import scan, imaging
 from ..paths import sub
@@ -174,6 +174,9 @@ def heading(text, sub_text=""):
     h = QLabel(text)
     h.setObjectName("h1")
     l.addWidget(h)
+    bar = QFrame(); bar.setFixedHeight(4); bar.setFixedWidth(64)
+    bar.setStyleSheet("background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #0fa392, stop:0.6 #ffc440, stop:1 #ff7060); border-radius: 2px;")
+    l.addWidget(bar)
     if sub_text:
         s = QLabel(sub_text)
         s.setWordWrap(True)

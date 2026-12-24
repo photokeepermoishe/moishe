@@ -34,11 +34,20 @@ def main():
     from pk.paths import data_dir
     from pk.db import DB
     from pk import faces
-    from pk.ui.main_window import MainWindow, stylesheet
+    from pk.ui.main_window import MainWindow, apply_theme
+    from PySide6.QtGui import QIcon
+    from pk.paths import resource
     app = QApplication(sys.argv)
     app.setApplicationName("Photo Keeper")
     app.setStyle("Fusion")
-    app.setStyleSheet(stylesheet(app))
+    apply_theme(app)
+    app.setWindowIcon(QIcon(str(resource("assets/icon.png"))))
+    if os.name == "nt":  # lets Windows show our icon on the taskbar instead of Python's
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("PhotoKeeper.App")
+        except Exception:
+            pass
     db = DB(data_dir() / "catalog.db")
     engine, note = faces.load_engine()
     w = MainWindow(db, engine, note)

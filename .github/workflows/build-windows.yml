@@ -20,5 +20,28 @@ jobs:
           $p = Start-Process -FilePath dist\PhotoKeeper\PhotoKeeper.exe -ArgumentList "--selfcheck","selfcheck.txt" -Wait -PassThru
           Get-Content selfcheck.txt
           if ($p.ExitCode -ne 0) { exit 1 }
+      - name: Build installer
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer.iss
+          if (-not (Test-Path installer_out\PhotoKeeper-Setup.exe)) { throw "installer missing" }
+
+      - name: Test silent install and shortcut
+        shell: pwsh
+        run: |
+          Start-Process installer_out\PhotoKeeper-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/DIR=$env:RUNNER_TEMP\pk" -Wait
+          $lnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "Photo Keeper.lnk"
+          if (-not (Test-Path $lnk)) { throw "desktop shortcut missing" }
+          $p = Start-Process "$env:RUNNER_TEMP\pk\PhotoKeeper.exe" -ArgumentList "--selfcheck","inst_selfcheck.txt" -Wait -PassThru
+          Get-Content inst_selfcheck.txt
+          if ($p.ExitCode -ne 0) { throw "installed self-check failed" }
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: PhotoKeeper-Installer
+          path: installer_out/PhotoKeeper-Setup.exe
+
       - uses: actions/upload-artifact@v4
         with: { name: PhotoKeeper-windows, path: dist/PhotoKeeper }

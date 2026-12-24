@@ -1,0 +1,31 @@
+; Inno Setup script: builds PhotoKeeper-Setup.exe from the PyInstaller folder.
+[Setup]
+AppId={{8F3C2B6E-5A41-4C0E-9D57-2B1E7A6F4C10}
+AppName=Photo Keeper
+AppVersion=1.0
+AppPublisher=Photo Keeper
+DefaultDirName={autopf}\Photo Keeper
+DefaultGroupName=Photo Keeper
+PrivilegesRequired=lowest
+SetupIconFile=assets\icon.ico
+UninstallDisplayIcon={app}\PhotoKeeper.exe
+OutputDir=installer_out
+OutputBaseFilename=PhotoKeeper-Setup
+Compression=lzma2/fast
+SolidCompression=yes
+WizardStyle=modern
+DisableProgramGroupPage=yes
+
+[Tasks]
+Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Shortcuts:"
+
+[Files]
+Source: "dist\PhotoKeeper\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+
+[Icons]
+Name: "{autodesktop}\Photo Keeper"; Filename: "{app}\PhotoKeeper.exe"; Tasks: desktopicon
+Name: "{group}\Photo Keeper"; Filename: "{app}\PhotoKeeper.exe"
+Name: "{group}\Uninstall Photo Keeper"; Filename: "{uninstallexe}"
+
+[Run]
+Filename: "{app}\PhotoKeeper.exe"; Description: "Start Photo Keeper"; Flags: nowait postinstall skipifsilent

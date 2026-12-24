@@ -20,10 +20,10 @@ def pump(app, secs=0.2):
 
 
 def test_full_workflow(qapp, db, library, tmp_path, monkeypatch):
-    from pk.ui.main_window import MainWindow, stylesheet
+    from pk.ui.main_window import MainWindow, apply_theme
     from pk.ui import common
     from pk import people, review, boards
-    qapp.setStyle("Fusion"); qapp.setStyleSheet(stylesheet(qapp))
+    qapp.setStyle("Fusion"); apply_theme(qapp)
     monkeypatch.setattr(common, "confirm", lambda *a, **k: True)
     import pk.ui.pages_a as pa, pk.ui.pages_b as pb, pk.ui.board_editor as be
     for m in (pa, pb, be):
