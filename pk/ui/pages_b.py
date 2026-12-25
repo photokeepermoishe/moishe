@@ -291,6 +291,7 @@ class SettingsPage(Page):
 
     def rescan(self):
         if confirm(self, "Re-scan everything", "Analyse every photo again with the current scan detail? Names you gave to people and your include/exclude choices are kept where possible, but face groups are rebuilt. It can take a while.", "Re-scan"):
+            people.keep_seeds(self.db)
             self.db.q("UPDATE photos SET stage=0"); self.db.q("DELETE FROM faces WHERE state='auto'"); self.db.commit()
             self.win.go("Import"); self.win.pages["Import"].start()
 

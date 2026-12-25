@@ -226,3 +226,17 @@ def test_exif_rotated_photo_reports_displayed_size(db, tmp_path):
     assert (r["width"], r["height"]) == (600, 900)
     f = db.one("SELECT x,y,w,h FROM faces")  # face box is in displayed (rotated) coordinates and inside the picture
     assert f and 0 <= f["x"] and f["x"] + f["w"] <= 600 and f["y"] + f["h"] <= 900
+
+
+def test_rescan_keeps_names(db, library):
+    from conftest import FakeEngine
+    from pk import scan, review, people
+    db.q("INSERT INTO roots(path) VALUES(?)", (library,)); db.commit()
+    scan.Scanner(db, FakeEngine()).run([library])
+    db.q("UPDATE photos SET decision='include' WHERE error IS NULL"); db.commit(); review.recompute(db); people.assign_pending(db)
+    pid = db.one("SELECT person_id p, COUNT(*) n FROM faces WHERE person_id IS NOT NULL GROUP BY person_id ORDER BY n DESC")["p"]
+    people.rename(db, pid, "Anna"); before = db.one("SELECT COUNT(*) c FROM people")["c"]
+    people.keep_seeds(db); db.q("UPDATE photos SET stage=0"); db.q("DELETE FROM faces WHERE state='auto'"); db.commit()
+    scan.Scanner(db, FakeEngine()).run([library]); review.recompute(db); people.assign_pending(db)
+    assert db.one("SELECT COUNT(*) c FROM faces f JOIN people p ON p.id=f.person_id WHERE p.name='Anna'")["c"] > 0
+    assert db.one("SELECT COUNT(*) c FROM people")["c"] == before

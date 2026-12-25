@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS faces(
   id INTEGER PRIMARY KEY, photo_id INTEGER, x REAL, y REAL, w REAL, h REAL, score REAL, quality REAL,
   emb BLOB, person_id INTEGER, state TEXT DEFAULT 'auto', sim REAL);
 CREATE INDEX IF NOT EXISTS ix_faces_photo ON faces(photo_id);
+CREATE TABLE IF NOT EXISTS seeds(id INTEGER PRIMARY KEY, person_id INTEGER, emb BLOB, quality REAL);
 CREATE TABLE IF NOT EXISTS rejected(face_id INTEGER, person_id INTEGER, PRIMARY KEY(face_id, person_id));
 CREATE TABLE IF NOT EXISTS corrections(id INTEGER PRIMARY KEY, at TEXT DEFAULT CURRENT_TIMESTAMP, action TEXT, detail TEXT);
 CREATE TABLE IF NOT EXISTS collections(id INTEGER PRIMARY KEY, name TEXT UNIQUE);

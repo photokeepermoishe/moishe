@@ -20,6 +20,7 @@ def _exemplars(db, person_id):
     rows = db.all(f"""SELECT f.emb,f.state,f.quality FROM faces f JOIN photos p ON p.id=f.photo_id
                       WHERE f.person_id=? AND f.state IN ('auto','confirmed') AND {ELIGIBLE} AND f.emb IS NOT NULL""", (person_id,))
     conf = [r for r in rows if r["state"] == "confirmed"]
+    conf += db.all("SELECT emb,'confirmed' state,quality FROM seeds WHERE person_id=? AND emb IS NOT NULL", (person_id,))  # kept across a re-scan
     use = conf if conf else rows
     use = sorted(use, key=lambda r: -(r["quality"] or 0))[:MAX_EXEMPLARS]
     return np.stack([blob_to_emb(r["emb"]) for r in use]) if use else None, bool(conf)
@@ -174,3 +175,13 @@ def suggest_profile(db, person_id, margin=0.1):
 def album(db, person_id):
     return [r["id"] for r in db.all(f"""SELECT DISTINCT p.id FROM photos p JOIN faces f ON f.photo_id=p.id
         WHERE f.person_id=? AND f.state IN ('auto','confirmed') AND {ELIGIBLE} ORDER BY p.taken,p.path""", (person_id,))]
+
+
+def keep_seeds(db, per_person=8):
+    """Before a re-scan: remember what each named person looks like, so names survive the faces being re-detected."""
+    for p in db.all("SELECT id FROM people WHERE name IS NOT NULL AND name!=''"):
+        rows = db.all("""SELECT emb,quality FROM faces WHERE person_id=? AND state IN ('auto','confirmed') AND emb IS NOT NULL
+                         ORDER BY (state='confirmed') DESC, quality DESC LIMIT ?""", (p["id"], per_person))
+        for r in rows:
+            db.q("INSERT INTO seeds(person_id,emb,quality) VALUES(?,?,?)", (p["id"], r["emb"], r["quality"]))
+    db.commit()
