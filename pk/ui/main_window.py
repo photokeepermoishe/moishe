@@ -201,16 +201,54 @@ class MainWindow(QMainWindow):
             elif not found:
                 if manual:
                     info(win, "Up to date", f"You have the newest version ({VERSION}).")
-            elif confirm(win, "Update available", f"A newer version (build {found[0]}) is ready. Install it now? Photo Keeper will close and reopen. Your photos and data are not touched.", "Update now"):
-                win.statusBar().showMessage("Downloading update...")
-                QApplication.instance().processEvents()
-                try:
-                    path = updater.download(found[1], lambda d, n: (win.statusBar().showMessage(f"Downloading update... {d * 100 // n}%" if n else "Downloading update..."), QApplication.instance().processEvents()))
-                    updater.run_installer(path)
-                    QApplication.instance().quit()
-                except Exception as ex:
-                    info(win, "Update failed", f"The update could not be installed: {ex}")
+            elif confirm(win, "Update available", f"A newer version (build {found[0]}) is ready ({found[2] / 1e6:.0f} MB). Install it now? Photo Keeper will close and reopen. Your photos and data are not touched.", "Update now"):
+                win.download_and_install(found)
         t.done.connect(finished); t.start()
+
+    def download_and_install(self, found):
+        """Download the installer with a visible progress window, then start it."""
+        from PySide6.QtCore import QThread, Signal
+        from PySide6.QtWidgets import QProgressDialog
+        from .. import updater
+        win = self
+        dlg = QProgressDialog("Downloading the update...", "Cancel", 0, 100, win)
+        dlg.setWindowTitle("Updating Photo Keeper"); dlg.setMinimumDuration(0); dlg.setAutoClose(False); dlg.setAutoReset(False); dlg.setMinimumWidth(420)
+        dlg.setWindowModality(Qt.WindowModal); dlg.setValue(0); dlg.show()
+
+        class D(QThread):
+            prog = Signal(int, int)
+            fin = Signal(str, str)
+            cancelled = False
+
+            def run(self):
+                try:
+                    def cb(d, n):
+                        if self.cancelled:
+                            raise InterruptedError("cancelled")
+                        self.prog.emit(d, n)
+                    self.fin.emit(updater.download(found[1], cb), "")
+                except Exception as ex:
+                    self.fin.emit("", str(ex))
+        t = D(self); self._dl = t
+        dlg.canceled.connect(lambda: setattr(t, "cancelled", True))
+        t.prog.connect(lambda d, n: (dlg.setValue(d * 100 // n if n else 0), dlg.setLabelText(f"Downloading the update... {d / 1e6:.0f} of {n / 1e6:.0f} MB" if n else f"Downloading the update... {d / 1e6:.0f} MB")))
+
+        def fin(path, err):
+            dlg.close()
+            if err:
+                if "cancelled" not in err:
+                    info(win, "Update failed", f"The download did not finish.\n\n{err}\n\nCheck your internet connection and try again from Settings.")
+                return
+            try:
+                updater.run_installer(path)
+            except Exception as ex:
+                import webbrowser
+                webbrowser.open(os.path.dirname(path))
+                info(win, "Windows would not start the installer", f"The update was downloaded, but Windows did not allow it to start ({ex}).\n\nA folder with PhotoKeeper-Setup.exe just opened. Double-click it yourself. If Windows says it is protected, that is Smart App Control or SmartScreen.")
+                return
+            win.statusBar().showMessage("Installing the update... Photo Keeper will reopen.")
+            QTimer.singleShot(2500, QApplication.instance().quit)
+        t.fin.connect(fin); t.start()
 
     def check_engine(self):
         """Embeddings from different face models cannot be mixed, so switching models means rebuilding face data."""

@@ -8,13 +8,13 @@ ASSET = "PhotoKeeper-Setup.exe"
 
 
 def parse_release(data):
-    """Return (build_number, download_url) from a GitHub 'latest release' payload, or None."""
+    """Return (build_number, download_url, size) from a GitHub 'latest release' payload, or None."""
     m = re.search(r"(\d+)\s*$", str(data.get("tag_name", "")))
     if not m:
         return None
     for a in data.get("assets", []):
         if a.get("name") == ASSET:
-            return int(m.group(1)), a.get("browser_download_url")
+            return int(m.group(1)), a.get("browser_download_url"), a.get("size", 0)
     return None
 
 

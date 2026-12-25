@@ -11,14 +11,14 @@ class R(io.BytesIO):
 
 
 def test_parse():
-    assert updater.parse_release(REL) == (7, "https://example/x.exe")
+    assert updater.parse_release(REL) == (7, "https://example/x.exe", 0)
     assert updater.parse_release({"tag_name": "v1.7", "assets": []}) is None
     assert updater.parse_release({"tag_name": "beta"}) is None
 
 
 def test_check_newer_and_not():
     op = lambda req, timeout=0: R(json.dumps(REL).encode())
-    assert updater.check("a/b", current=3, opener=op) == (7, "https://example/x.exe")
+    assert updater.check("a/b", current=3, opener=op) == (7, "https://example/x.exe", 0)
     assert updater.check("a/b", current=7, opener=op) is None
 
 
