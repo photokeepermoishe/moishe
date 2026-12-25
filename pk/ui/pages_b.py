@@ -2,7 +2,7 @@
 import csv, os, shutil, webbrowser
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QVBoxLayout, QHBoxLayout, QLabel, QRadioButton, QCheckBox, QLineEdit, QFileDialog, QTreeWidget, QTreeWidgetItem,
-                               QTableWidget, QTableWidgetItem, QComboBox, QProgressBar, QListWidget, QListWidgetItem, QButtonGroup, QWidget, QPlainTextEdit)
+                               QTableWidget, QTableWidgetItem, QComboBox, QProgressBar, QListWidget, QListWidgetItem, QButtonGroup, QWidget, QPlainTextEdit, QFrame)
 from .. import export, review, people
 from ..paths import data_dir, sub
 from .common import *
@@ -220,11 +220,6 @@ class PrivacyPage(Page):
         r2.addWidget(btn("Delete face data...", self.del_faces)); r2.addWidget(btn("Delete all app data...", self.del_all)); r2.addStretch()
         l.addLayout(r2)
         l.addWidget(QLabel("Deleting app data never touches your photos."))
-        self.auto = QCheckBox("Check for updates when the app starts (contacts github.com only; sends nothing about you or your photos)")
-        self.auto.setChecked(self.db.get("auto_update", "1") == "1")
-        self.auto.toggled.connect(lambda v: self.db.set("auto_update", "1" if v else "0"))
-        r3 = QHBoxLayout(); r3.addWidget(btn("Check for updates now", lambda: self.win.check_updates(True))); r3.addWidget(QLabel(f"Version {VERSION}")); r3.addStretch()
-        l.addWidget(self.auto); l.addLayout(r3)
         l.addStretch()
 
     def refresh(self):
@@ -255,3 +250,70 @@ class PrivacyPage(Page):
             for n in ("previews", "faces", "thumbs"):
                 shutil.rmtree(sub(n), ignore_errors=True)
             self.win.refresh_all()
+
+
+class SettingsPage(Page):
+    """Everyday options in plain words. Changing a choice applies at once."""
+    SMALL = [("Strict (4%): flag most distant faces", "4"), ("Normal (1.5%)", "1.5"), ("Relaxed (0.8%): accept small faces in group photos", "0.8")]
+    BLUR = [("Flag fewer photos", "0.6"), ("Normal", "1.0"), ("Flag more photos", "1.5")]
+    MATCH = [("Careful: ask me more often", "0.05"), ("Balanced", "0"), ("Loose: group more faces automatically", "-0.04")]
+
+    def __init__(self, win):
+        super().__init__(win)
+        l = QVBoxLayout(self)
+        l.addWidget(heading("Settings", "Simple choices. They apply right away and are saved. Your photos are never changed here."))
+        self.combos = {}
+        for key, title, hint, opts, default in (
+                ("small_face_pct", "Smallest face to count", "A face narrower than this share of the photo is flagged \"Small face\". Group photos with people far away need Relaxed.", self.SMALL, "1.5"),
+                ("blur_factor", "Blur check", "How easily a photo is called blurry.", self.BLUR, "1.0"),
+                ("match_offset", "Face matching", "How sure the app must be before it puts a face in a person's group. Uncertain faces always wait for you.", self.MATCH, "0")):
+            box = QFrame(); box.setObjectName("statuscard"); bl = QVBoxLayout(box)
+            t = QLabel(title); t.setObjectName("settingtitle"); h = QLabel(hint); h.setObjectName("muted"); h.setWordWrap(True)
+            c = QComboBox(); c.setAccessibleName(title)
+            for label, val in opts:
+                c.addItem(label, val)
+            cur = self.db.get(key, default)
+            c.setCurrentIndex(max(0, [v for _, v in opts].index(cur) if cur in [v for _, v in opts] else 1))
+            c.currentIndexChanged.connect(lambda _i, k=key, cb=c: self.changed(k, cb.currentData()))
+            bl.addWidget(t); bl.addWidget(h); bl.addWidget(c); l.addWidget(box); self.combos[key] = c
+        box = QFrame(); box.setObjectName("statuscard"); bl = QVBoxLayout(box)
+        t = QLabel("Updates"); t.setObjectName("settingtitle"); bl.addWidget(t)
+        self.auto = QCheckBox("Check for a new version when the app starts (contacts github.com only; sends nothing about you or your photos)")
+        self.auto.setChecked(self.db.get("auto_update", "1") == "1")
+        self.auto.toggled.connect(lambda v: self.db.set("auto_update", "1" if v else "0"))
+        r = QHBoxLayout(); r.addWidget(btn("Check for updates now", lambda: self.win.check_updates(True))); r.addWidget(QLabel(f"You have version {VERSION}")); r.addStretch()
+        bl.addWidget(self.auto); bl.addLayout(r); l.addWidget(box)
+        self.note = QLabel(""); self.note.setObjectName("muted"); l.addWidget(self.note)
+        l.addStretch()
+
+    def changed(self, key, val):
+        self.db.set(key, val)
+        review.recompute(self.db)
+        if key == "match_offset":
+            people.reevaluate(self.db)
+        self.win.refresh_all()
+        self.note.setText("Saved. Review and People were refreshed with the new setting.")
+
+
+class HelpPage(Page):
+    STEPS = [("1", "#16b2a0", "Add your photos", "Go to Import, press Add folder and pick a folder of photos. Start with a small one, about 50 to 100 photos."),
+             ("2", "#2d9cdb", "Scan", "Press Scan. Watch the numbers and the progress bar. You can pause, stop, or use other screens meanwhile."),
+             ("3", "#ff9f1c", "Review", "Open Review. Look at flagged photos (blurry, duplicates, no face...). Press Include or Exclude for each. Keys: I = include, X = exclude."),
+             ("4", "#7c5cff", "Name people", "Open People. Each group is one person. Type a name. Use \"Yes, this person\" or \"Not this person\" to fix mistakes. The app learns from this."),
+             ("5", "#27ae60", "Export", "Open Export. Pick a folder, press Preview folders, then Start export. By default your originals stay untouched and copies are made."),
+             ("6", "#ff5d8f", "Make a vision board", "Open Library, select photos, press Make a vision board. Drag, resize and add text, then export as an image or PDF.")]
+
+    def __init__(self, win):
+        super().__init__(win)
+        l = QVBoxLayout(self)
+        l.addWidget(heading("Start here", "Six easy steps. Everything stays on this computer."))
+        for n, col, title, text in self.STEPS:
+            row = QFrame(); row.setObjectName("statuscard"); rl = QHBoxLayout(row)
+            badge = QLabel(n); badge.setFixedSize(44, 44); badge.setAlignment(Qt.AlignCenter)
+            badge.setStyleSheet(f"background: {col}; color: white; font-size: 22px; font-weight: 800; border-radius: 22px;")
+            tl = QVBoxLayout(); a = QLabel(title); a.setObjectName("settingtitle"); b = QLabel(text); b.setWordWrap(True); b.setObjectName("muted")
+            tl.addWidget(a); tl.addWidget(b); rl.addWidget(badge); rl.addLayout(tl, 1); l.addWidget(row)
+        tips = QLabel("<b>Good to know:</b> photos marked \"Small face\" or \"Blurry\" are only suggestions. Change how strict the app is in <b>Settings</b>. "
+                      "Nothing is deleted or moved unless you choose it. Delete app data in <b>Privacy</b> at any time.")
+        tips.setWordWrap(True); tips.setObjectName("note"); l.addWidget(tips)
+        l.addStretch()

@@ -10,7 +10,10 @@ ELIGIBLE = "p.decision='include' AND p.missing=0 AND p.hidden=0"
 
 
 def thresholds(db):
-    return PROFILES.get(db.get("engine", "opencv"), PROFILES["opencv"])
+    """Matching cut-offs for the active face model, shifted by the 'Face matching' setting (higher = more careful)."""
+    base = PROFILES.get(db.get("engine", "opencv"), PROFILES["opencv"])
+    off = float(db.get("match_offset", "0"))
+    return {k: v + off for k, v in base.items()}
 
 
 def _exemplars(db, person_id):

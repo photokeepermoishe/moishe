@@ -63,10 +63,12 @@ def recompute(db):
     faces_by_photo = {}
     for f in db.all("SELECT photo_id,w,score,quality FROM faces"):
         faces_by_photo.setdefault(f["photo_id"], []).append(f)
+    small_pct = float(db.get("small_face_pct", "1.5"))
+    blur_below = BLUR_BELOW * float(db.get("blur_factor", "1.0"))
     for i, p in photos.items():
         add = lambda code, why: db.q("INSERT OR REPLACE INTO flags VALUES(?,?,?)", (i, code, why))
-        if (p["sharp"] or 0) < BLUR_BELOW:
-            add("blurry", f"Edges are soft (sharpness {p['sharp']:.0f}, flagged below {BLUR_BELOW:.0f}).")
+        if (p["sharp"] or 0) < blur_below:
+            add("blurry", f"Edges are soft (sharpness {p['sharp']:.0f}, flagged below {blur_below:.0f}).")
         if min(p["width"] or 0, p["height"] or 0) < LOW_RES_BELOW:
             add("lowres", f"Small picture ({p['width']}x{p['height']}).")
         for k in filter(None, (p["kind"] or "").split("|")):
@@ -80,7 +82,7 @@ def recompute(db):
         else:
             if len(fs) > MAX_FACES:
                 add("manyfaces", f"{len(fs)} faces found. Photos with more than {MAX_FACES} are held back from person albums.")
-            small = [f for f in fs if f["w"] < max(40, 0.04 * max(p["width"], p["height"]))]
+            small = [f for f in fs if f["w"] < max(40, small_pct / 100 * max(p["width"], p["height"]))]
             if small:
                 add("smallface", f"{len(small)} face(s) are too small or distant to identify reliably.")
             weak = [f for f in fs if (f["quality"] or 0) < 0.45 and f not in small]

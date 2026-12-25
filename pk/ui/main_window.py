@@ -8,13 +8,13 @@ from .. import export, review
 from .common import confirm, info
 from ..paths import resource
 from .pages_a import ImportPage, ReviewPage, PeoplePage, LibraryPage, VISIBLE
-from .pages_b import ExportPage, PrivacyPage
+from .pages_b import ExportPage, PrivacyPage, SettingsPage, HelpPage
 from .board_editor import BoardsPage
 
-NAMES = ["Import", "Review", "People", "Library", "Export", "Vision boards", "Privacy"]
+NAMES = ["Import", "Review", "People", "Library", "Export", "Vision boards", "Settings", "Privacy", "Help"]
 
 
-PAGE_COLORS = {"Import": "#16b2a0", "Review": "#ff9f1c", "People": "#7c5cff", "Library": "#2d9cdb", "Export": "#27ae60", "Vision boards": "#ff5d8f", "Privacy": "#5b6b7a"}
+PAGE_COLORS = {"Import": "#16b2a0", "Review": "#ff9f1c", "People": "#7c5cff", "Library": "#2d9cdb", "Export": "#27ae60", "Vision boards": "#ff5d8f", "Settings": "#f0883e", "Privacy": "#5b6b7a", "Help": "#2fb67c"}
 TEAL, DEEP, CORAL, AMBER = "#0fa392", "#0a3f5c", "#ff7060", "#ffc440"
 
 
@@ -86,6 +86,7 @@ def stylesheet(app=None):
     #chip[kind="pause"] {{ background: #fff0c9; color: #8a5a00; }}
     #chip[kind="ok"] {{ background: #dff5e6; color: #15703a; }}
     #chip[kind="stop"] {{ background: #ffe1dc; color: #a3321f; }}
+    #settingtitle {{ font-size: 16px; font-weight: 700; color: #0a3f5c; }}
     #footer {{ color: #7a979f; font-size: 12px; padding: 18px 0 8px 0; }}
     QScrollArea {{ background: transparent; border: none; }}
     #empty {{ color: #52707a; font-size: 14px; padding: 14px; background: rgba(255,255,255,0.7); border: 1px dashed #b3d2d4; border-radius: 12px; }}
@@ -134,7 +135,7 @@ class MainWindow(QMainWindow):
         wl.addWidget(brand); wl.addWidget(self.side, 1)
         self.stack = QStackedWidget()
         self.pages = {"Import": ImportPage(self), "Review": ReviewPage(self), "People": PeoplePage(self), "Library": LibraryPage(self),
-                      "Export": ExportPage(self), "Vision boards": BoardsPage(self), "Privacy": PrivacyPage(self)}
+                      "Export": ExportPage(self), "Vision boards": BoardsPage(self), "Settings": SettingsPage(self), "Privacy": PrivacyPage(self), "Help": HelpPage(self)}
         for n in NAMES:
             it = QListWidgetItem(page_icon(n), n); self.side.addItem(it); self.stack.addWidget(self.wrap_page(n, self.pages[n]))
         self.dirty = set(NAMES)
@@ -143,6 +144,8 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(root)
         self.statusBar().showMessage("Ready. Everything stays on this computer.")
         last = self.db.get("last_page", "Import")
+        if not self.db.get("seen_help"):
+            last = "Help"; self.db.set("seen_help", "1")
         self.side.setCurrentRow(NAMES.index(last) if last in NAMES else 0)
         self.update_badges()
         if self.db.get("auto_update", "1") == "1" and not os.environ.get("PHOTOKEEPER_SMOKE") and getattr(sys, "frozen", False):
