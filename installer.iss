@@ -15,7 +15,7 @@ Compression=lzma2/fast
 SolidCompression=yes
 WizardStyle=modern
 DisableProgramGroupPage=yes
-CloseApplications=yes
+CloseApplications=force
 RestartApplications=no
 
 [Tasks]
@@ -34,6 +34,26 @@ Filename: "{app}\PhotoKeeper.exe"; Description: "Start Photo Keeper"; Flags: now
 Filename: "{app}\PhotoKeeper.exe"; Flags: nowait; Check: IsUpdate
 
 [Code]
+procedure StopRunningApp;
+var rc: Integer;
+begin
+  { Photo Keeper cannot be replaced while it runs, so close every copy (also hidden ones) before copying files. }
+  Exec(ExpandConstant('{sys}\\taskkill.exe'), '/F /T /IM PhotoKeeper.exe', '', SW_HIDE, ewWaitUntilTerminated, rc);
+  Sleep(1500);
+end;
+
+function InitializeSetup: Boolean;
+begin
+  StopRunningApp;
+  Result := True;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  StopRunningApp;
+  Result := '';
+end;
+
 function IsUpdate: Boolean;
 begin
   Result := ExpandConstant('{param:UPDATED|0}') = '1';
