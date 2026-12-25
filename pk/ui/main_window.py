@@ -247,7 +247,14 @@ class MainWindow(QMainWindow):
                 info(win, "Windows would not start the installer", f"The update was downloaded, but Windows did not allow it to start ({ex}).\n\nA folder with PhotoKeeper-Setup.exe just opened. Double-click it yourself. If Windows says it is protected, that is Smart App Control or SmartScreen.")
                 return
             win.statusBar().showMessage("Installing the update... Photo Keeper will reopen.")
-            QTimer.singleShot(2500, QApplication.instance().quit)
+            def leave():
+                """Exit completely so the installer can replace our files (quit() alone can wait on background threads)."""
+                try:
+                    win.db.commit()
+                except Exception:
+                    pass
+                os._exit(0)
+            QTimer.singleShot(2500, leave)
         t.fin.connect(fin); t.start()
 
     def check_engine(self):
