@@ -1,5 +1,5 @@
 """Main window: sidebar, pages, startup recovery."""
-import os, sys
+import os, sys, time
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtCore import QSize
 from PySide6.QtGui import QPalette, QColor, QPixmap, QPainter, QIcon, QFont
@@ -158,12 +158,19 @@ class MainWindow(QMainWindow):
         t = T(self); self._upd = t
 
         def finished(found, err):
+            from ..version import BUILD, VERSION
+            from ..paths import data_dir
+            try:
+                with open(data_dir() / "update.log", "a", encoding="utf-8") as lg:
+                    lg.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} installed build {BUILD}; found {found}; error {err or '-'}\n")
+            except Exception:
+                pass
             if err:
                 if manual:
-                    info(win, "Could not check", "Could not reach GitHub. Check your internet connection and try again.")
+                    info(win, "Could not check", f"Could not reach GitHub.\n\nThis copy is version {VERSION}.\nDetails: {err}")
             elif not found:
                 if manual:
-                    info(win, "Up to date", "You have the newest version.")
+                    info(win, "Up to date", f"You have the newest version ({VERSION}).")
             elif confirm(win, "Update available", f"A newer version (build {found[0]}) is ready. Install it now? Photo Keeper will close and reopen. Your photos and data are not touched.", "Update now"):
                 win.statusBar().showMessage("Downloading update...")
                 QApplication.instance().processEvents()
