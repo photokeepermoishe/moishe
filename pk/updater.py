@@ -26,21 +26,36 @@ def check(repo=REPO, current=BUILD, opener=urllib.request.urlopen):
     return found if found and found[0] > current else None
 
 
-def download(url, progress=None, opener=urllib.request.urlopen):
-    dest = os.path.join(tempfile.mkdtemp(prefix="pk_update_"), ASSET)
-    req = urllib.request.Request(url, headers={"User-Agent": "PhotoKeeper"})
-    with opener(req, timeout=60) as r, open(dest, "wb") as f:
-        total = int(r.headers.get("Content-Length") or 0); done = 0
-        while True:
-            chunk = r.read(1 << 20)
-            if not chunk:
-                break
-            f.write(chunk); done += len(chunk)
-            if progress:
-                progress(done, total)
-    if os.path.getsize(dest) < 1_000_000:
-        raise IOError("The downloaded update looks incomplete.")
-    return dest
+def download(url, progress=None, opener=urllib.request.urlopen, expected=0, tries=3):
+    """Download the installer and make sure every byte arrived (size must match what GitHub reported). Retries on a short download."""
+    last = "unknown problem"
+    for attempt in range(tries):
+        dest = os.path.join(tempfile.mkdtemp(prefix="pk_update_"), ASSET)
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "PhotoKeeper"})
+            with opener(req, timeout=60) as r, open(dest, "wb") as f:
+                total = int(r.headers.get("Content-Length") or 0) or expected; done = 0
+                while True:
+                    chunk = r.read(1 << 20)
+                    if not chunk:
+                        break
+                    f.write(chunk); done += len(chunk)
+                    if progress:
+                        progress(done, total)
+            size = os.path.getsize(dest)
+            want = expected or total
+            if size < 1_000_000 or (want and size != want):
+                raise IOError(f"The download stopped early ({size:,} of {want:,} bytes).")
+            return dest
+        except InterruptedError:
+            raise
+        except Exception as ex:
+            last = str(ex)
+            try:
+                os.remove(dest)
+            except OSError:
+                pass
+    raise IOError(f"{last} Tried {tries} times.")
 
 
 def run_installer(path):

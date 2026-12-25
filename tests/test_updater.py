@@ -28,3 +28,5 @@ def test_download_rejects_tiny():
         updater.download("https://example/x.exe", opener=lambda req, timeout=0: R(b"oops"))
     p = updater.download("https://example/x.exe", opener=lambda req, timeout=0: R(b"x" * 1_500_000))
     import os; assert os.path.getsize(p) == 1_500_000
+    with pytest.raises(IOError):  # short download is rejected even if over 1 MB
+        updater.download('u', opener=lambda req, timeout=0: R(b'x' * 1_200_000), expected=1_500_000, tries=2)
