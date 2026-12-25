@@ -6,3 +6,5 @@ dist/
 # Face models are downloaded by tools/fetch_models.py and are licensed for non-commercial use: never commit them
 models/insightface/
 models/*.onnx
+
+pk/_build.py

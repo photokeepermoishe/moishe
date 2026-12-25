@@ -15,6 +15,8 @@ Compression=lzma2/fast
 SolidCompression=yes
 WizardStyle=modern
 DisableProgramGroupPage=yes
+CloseApplications=yes
+RestartApplications=no
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Shortcuts:"
@@ -29,3 +31,10 @@ Name: "{group}\Uninstall Photo Keeper"; Filename: "{uninstallexe}"
 
 [Run]
 Filename: "{app}\PhotoKeeper.exe"; Description: "Start Photo Keeper"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\PhotoKeeper.exe"; Flags: nowait; Check: IsUpdate
+
+[Code]
+function IsUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:UPDATED|0}') = '1';
+end;

@@ -7,6 +7,8 @@ from .. import export, review, people
 from ..paths import data_dir, sub
 from .common import *
 from .pages_a import Page, btn
+from .. import updater
+from ..version import VERSION
 
 
 class ExportPage(Page):
@@ -218,6 +220,11 @@ class PrivacyPage(Page):
         r2.addWidget(btn("Delete face data...", self.del_faces)); r2.addWidget(btn("Delete all app data...", self.del_all)); r2.addStretch()
         l.addLayout(r2)
         l.addWidget(QLabel("Deleting app data never touches your photos."))
+        self.auto = QCheckBox("Check for updates when the app starts (contacts github.com only; sends nothing about you or your photos)")
+        self.auto.setChecked(self.db.get("auto_update", "1") == "1")
+        self.auto.toggled.connect(lambda v: self.db.set("auto_update", "1" if v else "0"))
+        r3 = QHBoxLayout(); r3.addWidget(btn("Check for updates now", lambda: self.win.check_updates(True))); r3.addWidget(QLabel(f"Version {VERSION}")); r3.addStretch()
+        l.addWidget(self.auto); l.addLayout(r3)
         l.addStretch()
 
     def refresh(self):

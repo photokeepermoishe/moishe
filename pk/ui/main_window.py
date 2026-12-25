@@ -1,5 +1,6 @@
 """Main window: sidebar, pages, startup recovery."""
-from PySide6.QtCore import Qt
+import os, sys
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtCore import QSize
 from PySide6.QtGui import QPalette, QColor, QPixmap, QPainter, QIcon, QFont
 from PySide6.QtWidgets import QMainWindow, QWidget, QHBoxLayout, QListWidget, QListWidgetItem, QStackedWidget, QLabel, QVBoxLayout, QApplication
@@ -119,11 +120,47 @@ class MainWindow(QMainWindow):
         last = self.db.get("last_page", "Import")
         self.side.setCurrentRow(NAMES.index(last) if last in NAMES else 0)
         self.update_badges()
+        if self.db.get("auto_update", "1") == "1" and not os.environ.get("PHOTOKEEPER_SMOKE") and getattr(sys, "frozen", False):
+            QTimer.singleShot(4000, self.check_updates)
         ids = export.recover_interrupted(self.db)
         if ids:
             QApplication.instance().processEvents()
             info(self, "An export was interrupted", "The app closed in the middle of an export. Open Export to resume it or restore your files.")
             self.go("Export")
+
+    def check_updates(self, manual=False):
+        """Look for a newer build in the background; ask before installing."""
+        from PySide6.QtCore import QThread, Signal
+        from .. import updater
+        win = self
+
+        class T(QThread):
+            done = Signal(object, str)
+
+            def run(self):
+                try:
+                    self.done.emit(updater.check(), "")
+                except Exception as ex:
+                    self.done.emit(None, str(ex))
+        t = T(self); self._upd = t
+
+        def finished(found, err):
+            if err:
+                if manual:
+                    info(win, "Could not check", "Could not reach GitHub. Check your internet connection and try again.")
+            elif not found:
+                if manual:
+                    info(win, "Up to date", "You have the newest version.")
+            elif confirm(win, "Update available", f"A newer version (build {found[0]}) is ready. Install it now? Photo Keeper will close and reopen. Your photos and data are not touched.", "Update now"):
+                win.statusBar().showMessage("Downloading update...")
+                QApplication.instance().processEvents()
+                try:
+                    path = updater.download(found[1], lambda d, n: (win.statusBar().showMessage(f"Downloading update... {d * 100 // n}%" if n else "Downloading update..."), QApplication.instance().processEvents()))
+                    updater.run_installer(path)
+                    QApplication.instance().quit()
+                except Exception as ex:
+                    info(win, "Update failed", f"The update could not be installed: {ex}")
+        t.done.connect(finished); t.start()
 
     def check_engine(self):
         """Embeddings from different face models cannot be mixed, so switching models means rebuilding face data."""

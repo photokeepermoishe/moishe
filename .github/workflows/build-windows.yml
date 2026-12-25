@@ -1,5 +1,7 @@
 name: Build Windows app
 on: [push, workflow_dispatch]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: windows-latest
@@ -9,6 +11,9 @@ jobs:
         with: { python-version: "3.12" }
       - run: pip install -r requirements-dev.txt
       - run: python tools/fetch_models.py
+      - name: Stamp build number
+        shell: pwsh
+        run: Set-Content pk/_build.py "BUILD = $env:GITHUB_RUN_NUMBER"
       - name: Run tests (a failure here is reported but does not stop the build)
         run: python -m pytest -q tests
         continue-on-error: true
@@ -45,3 +50,9 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with: { name: PhotoKeeper-windows, path: dist/PhotoKeeper }
+      - name: Publish release (this is what the in-app updater downloads)
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release create "v1.${{ github.run_number }}" installer_out\PhotoKeeper-Setup.exe --title "Photo Keeper 1.${{ github.run_number }}" --notes "${{ github.event.head_commit.message }}" --latest
