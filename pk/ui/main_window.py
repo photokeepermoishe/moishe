@@ -76,7 +76,19 @@ def stylesheet(app=None):
     QScrollBar::handle:horizontal {{ background: #b3cfd2; border-radius: 6px; min-width: 30px; }}
     QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
     QStatusBar {{ background: #dff0ef; color: {DEEP}; }}
-        #empty {{ color: #52707a; font-size: 14px; padding: 14px; background: rgba(255,255,255,0.7); border: 1px dashed #b3d2d4; border-radius: 12px; }}
+        #statuscard {{ background: white; border: 1px solid #c8dcde; border-radius: 14px; }}
+    #tile {{ background: #f4faf9; border: 1px solid #dcebea; border-radius: 10px; padding: 6px 10px; }}
+    #tilenum {{ font-size: 24px; font-weight: 800; }}
+    #bigpct {{ font-size: 26px; font-weight: 800; color: {DEEP}; }}
+    #chip {{ border-radius: 12px; padding: 4px 14px; font-weight: 700; font-size: 13px; }}
+    #chip[kind="idle"] {{ background: #e3edee; color: #45626b; }}
+    #chip[kind="work"] {{ background: #d9f3ef; color: #0a7d71; }}
+    #chip[kind="pause"] {{ background: #fff0c9; color: #8a5a00; }}
+    #chip[kind="ok"] {{ background: #dff5e6; color: #15703a; }}
+    #chip[kind="stop"] {{ background: #ffe1dc; color: #a3321f; }}
+    #footer {{ color: #7a979f; font-size: 12px; padding: 18px 0 8px 0; }}
+    QScrollArea {{ background: transparent; border: none; }}
+    #empty {{ color: #52707a; font-size: 14px; padding: 14px; background: rgba(255,255,255,0.7); border: 1px dashed #b3d2d4; border-radius: 12px; }}
     #previewcard {{ background: white; border: 1px solid #c8dcde; border-radius: 12px; color: #6b8791; font-size: 14px; padding: 8px; }}
     QPushButton#danger {{ color: #a3321f; border-color: #f0b9b0; }}
     QPushButton#danger:hover {{ background: #ffe9e5; border-color: #ff7060; }}
@@ -124,7 +136,7 @@ class MainWindow(QMainWindow):
         self.pages = {"Import": ImportPage(self), "Review": ReviewPage(self), "People": PeoplePage(self), "Library": LibraryPage(self),
                       "Export": ExportPage(self), "Vision boards": BoardsPage(self), "Privacy": PrivacyPage(self)}
         for n in NAMES:
-            it = QListWidgetItem(page_icon(n), n); self.side.addItem(it); w = QWidget(); l = QVBoxLayout(w); l.addWidget(self.pages[n]); self.stack.addWidget(w)
+            it = QListWidgetItem(page_icon(n), n); self.side.addItem(it); self.stack.addWidget(self.wrap_page(n, self.pages[n]))
         self.dirty = set(NAMES)
         self.side.currentRowChanged.connect(self.on_page)
         h.addWidget(wrap); h.addWidget(self.stack, 1)
@@ -140,6 +152,21 @@ class MainWindow(QMainWindow):
             QApplication.instance().processEvents()
             info(self, "An export was interrupted", "The app closed in the middle of an export. Open Export to resume it or restore your files.")
             self.go("Export")
+
+    def wrap_page(self, name, page):
+        """Every page scrolls, ends with a footer, and gets its own accent colour."""
+        from PySide6.QtWidgets import QScrollArea, QFrame
+        col = PAGE_COLORS[name]
+        for bar in page.findChildren(QFrame):
+            if bar.height() == 4 or bar.maximumHeight() == 4:
+                bar.setStyleSheet(f"background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 {col}, stop:0.65 {AMBER}, stop:1 {CORAL}); border-radius: 2px;")
+        page.setMinimumHeight(600)
+        box = QWidget(); bl = QVBoxLayout(box); bl.setContentsMargins(0, 0, 0, 0); bl.setSpacing(0)
+        bl.addWidget(page, 1)
+        foot = QLabel("Photo Keeper  ·  Everything stays on this computer"); foot.setObjectName("footer"); foot.setAlignment(Qt.AlignCenter); bl.addWidget(foot)
+        sa = QScrollArea(); sa.setWidgetResizable(True); sa.setWidget(box); sa.setFrameShape(QFrame.NoFrame)
+        sa.viewport().setAutoFillBackground(False); box.setAutoFillBackground(False)
+        return sa
 
     def check_updates(self, manual=False):
         """Look for a newer build in the background; ask before installing."""

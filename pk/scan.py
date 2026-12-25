@@ -34,6 +34,8 @@ class Scanner:
         self._run.set()
         self._cancel = threading.Event()
         self.done = self.total = 0
+        self.found = self.faces = self.errors = 0
+        self.phase, self.current, self.started = "idle", "", 0.0
 
     def pause(self):
         self._run.clear()
@@ -58,6 +60,7 @@ class Scanner:
             except OSError:
                 continue
             seen.add(p)
+            self.found += 1
             row = db.one("SELECT id,size,mtime,stage FROM photos WHERE path=?", (p,))
             if row is None:
                 db.q("INSERT INTO photos(path,root_id,size,mtime) VALUES(?,?,?,?)", (p, rid, st.st_size, st.st_mtime))
@@ -122,10 +125,14 @@ class Scanner:
 
     def run(self, roots):
         """Scan every root. Returns number analysed. Blocks; call from a background thread."""
+        import time as _t
         ids = []
+        self.found = self.faces = self.errors = 0
+        self.phase, self.started = "finding", _t.time()
         for r in roots:
             ids += self.register(r)
         self.total, self.done = len(ids), 0
+        self.phase, self.started = "analysing", _t.time()
         self.on_progress(0, self.total, "")
         with ThreadPoolExecutor(self.workers) as ex:
             it = iter(ids)
@@ -147,6 +154,10 @@ class Scanner:
                 for fu in fin:
                     pid, r, err = fu.result()
                     self.store(pid, r, err)
+                    self.faces += len(r["faces"]) if r else 0
+                    self.errors += 1 if err else 0
+                    self.current = os.path.basename(self.db.one("SELECT path FROM photos WHERE id=?", (pid,))["path"])
                     self.done += 1
                     self.on_progress(self.done, self.total, "")
+        self.phase = "done"
         return self.done

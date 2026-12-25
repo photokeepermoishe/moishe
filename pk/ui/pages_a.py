@@ -1,5 +1,5 @@
 """Import, Review, People and Library pages."""
-import os
+import os, time
 from PySide6.QtCore import Qt, Signal, QSize, QTimer
 from PySide6.QtGui import QPixmap, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QListWidget, QListWidgetItem, QFileDialog, QProgressBar,
@@ -60,9 +60,23 @@ class ImportPage(Page):
             ctl.addWidget(x)
         ctl.addStretch()
         l.addLayout(ctl)
-        self.bar = QProgressBar(); self.bar.setAccessibleName("Scan progress")
-        self.msg = QLabel("Ready."); self.msg.setWordWrap(True)
-        l.addWidget(self.bar); l.addWidget(self.msg)
+        card = QFrame(); card.setObjectName("statuscard"); cl = QVBoxLayout(card)
+        top = QHBoxLayout()
+        self.chip = QLabel("Ready"); self.chip.setObjectName("chip"); self.chip.setProperty("kind", "idle")
+        self.pct = QLabel(""); self.pct.setObjectName("bigpct")
+        top.addWidget(self.chip); top.addStretch(); top.addWidget(self.pct); cl.addLayout(top)
+        self.bar = QProgressBar(); self.bar.setAccessibleName("Scan progress"); self.bar.setTextVisible(False); self.bar.setFixedHeight(16); cl.addWidget(self.bar)
+        tiles = QHBoxLayout(); self.tile = {}
+        for key, label, color in (("found", "Photos found", "#16b2a0"), ("done", "Analysed", "#2d9cdb"), ("faces", "Faces found", "#7c5cff"), ("bad", "Could not read", "#ff7060")):
+            t = QFrame(); t.setObjectName("tile"); t.setStyleSheet(f"#tile {{ border-top: 4px solid {color}; }}")
+            tl = QVBoxLayout(t); tl.setSpacing(0)
+            v = QLabel("0"); v.setObjectName("tilenum"); v.setStyleSheet(f"color: {color};"); c = QLabel(label); c.setObjectName("muted")
+            tl.addWidget(v); tl.addWidget(c); tiles.addWidget(t); self.tile[key] = v
+        cl.addLayout(tiles)
+        self.msg = QLabel("Add a folder, then press Scan. Progress appears here."); self.msg.setWordWrap(True); cl.addWidget(self.msg)
+        self.cur = QLabel(""); self.cur.setObjectName("muted"); cl.addWidget(self.cur)
+        l.addWidget(card)
+        self.timer = QTimer(self); self.timer.setInterval(400); self.timer.timeout.connect(self.tick)
         self.errs = QPushButton("Show files that could not be read"); self.errs.clicked.connect(self.show_errors); self.errs.hide()
         l.addWidget(self.errs)
         self.scanner = None
@@ -137,19 +151,45 @@ class ImportPage(Page):
         self.job.done.connect(self.on_done)
         self.job.failed.connect(self.on_failed)
         self.pause_b.setText("Pause")
-        self.msg.setText("Looking for photos...")
+        self.msg.setText("Looking for photos in your folders...")
+        self.bar.setRange(0, 0)
+        self.timer.start(); self.set_chip("Looking for photos", "work")
         self.job.start()
         self.update_buttons()
 
+    def set_chip(self, text, kind):
+        self.chip.setText(text); self.chip.setProperty("kind", kind)
+        self.chip.style().unpolish(self.chip); self.chip.style().polish(self.chip)
+
+    def tick(self):
+        """Refresh the live numbers from the scanner (plain counters, safe to read from here)."""
+        sc = self.scanner
+        if not sc:
+            return
+        self.tile["found"].setText(f"{sc.found:,}"); self.tile["done"].setText(f"{sc.done:,}"); self.tile["faces"].setText(f"{sc.faces:,}"); self.tile["bad"].setText(f"{sc.errors:,}")
+        if sc.phase == "finding":
+            self.msg.setText(f"Looking for photos... {sc.found:,} found so far."); self.cur.setText("")
+        elif sc.phase == "analysing" and sc.total:
+            el = max(time.time() - sc.started, 0.1); rate = sc.done / el
+            left = (sc.total - sc.done) / rate if rate > 0 and sc.done else None
+            eta = "" if left is None else (f" About {int(left // 60)} min {int(left % 60)} s left." if left >= 60 else f" About {int(left)} s left.")
+            self.msg.setText(f"Analysing photo {sc.done:,} of {sc.total:,} at {rate:.1f} photos per second.{eta} You can use other screens meanwhile.")
+            self.cur.setText(f"Now: {sc.current}" if sc.current else "")
+
     def on_progress(self, d, t):
-        self.bar.setMaximum(max(t, 1)); self.bar.setValue(d)
-        self.msg.setText(f"Analysed {d} of {t} photos. You can use other screens while this runs.")
+        self.bar.setRange(0, max(t, 1)); self.bar.setValue(d)
+        self.pct.setText(f"{d * 100 // t}%" if t else "")
+        if not self.pause_b.text() == "Resume":
+            self.set_chip("Scanning", "work")
         self.win.statusBar().showMessage(f"Scanning {d}/{t}")
 
     def on_done(self, n):
         self.job = None
+        self.timer.stop(); self.tick()
         stopped = self.scanner._cancel.is_set()
-        self.msg.setText(("Stopped. Progress is saved." if stopped else f"Scan finished: {n} new or changed photos analysed.") )
+        self.set_chip("Stopped" if stopped else "Finished", "stop" if stopped else "ok")
+        self.bar.setRange(0, 1); self.bar.setValue(0 if stopped else 1); self.pct.setText("" if stopped else "100%"); self.cur.setText("")
+        self.msg.setText(("Stopped. Progress is saved. Press Scan to continue." if stopped else f"Scan finished: {n} new or changed photos analysed. Opening Review next.") if n or stopped else "Scan finished. Nothing new to analyse.")
         self.win.statusBar().showMessage("Scan finished" if not stopped else "Scan stopped", 5000)
         self.refresh(); self.win.refresh_all()
         if not stopped and n:
@@ -157,6 +197,7 @@ class ImportPage(Page):
 
     def on_failed(self, m):
         self.job = None
+        self.timer.stop(); self.set_chip("Problem", "stop"); self.bar.setRange(0, 1); self.bar.setValue(0)
         error(self, "Scan stopped", m + "\n\nYour saved work is unchanged. You can scan again.")
         self.refresh()
 
@@ -164,9 +205,9 @@ class ImportPage(Page):
         if not self.scanner:
             return
         if self.pause_b.text() == "Pause":
-            self.scanner.pause(); self.pause_b.setText("Resume"); self.msg.setText("Paused.")
+            self.scanner.pause(); self.pause_b.setText("Resume"); self.set_chip("Paused", "pause"); self.msg.setText("Paused. Press Resume to continue.")
         else:
-            self.scanner.resume(); self.pause_b.setText("Pause")
+            self.scanner.resume(); self.pause_b.setText("Pause"); self.set_chip("Scanning", "work")
 
     def stop(self):
         if self.scanner:
