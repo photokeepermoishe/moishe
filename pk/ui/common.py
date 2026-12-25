@@ -1,13 +1,19 @@
 """Shared UI pieces: background jobs, thumbnail models, dialogs."""
 import os
 from PySide6.QtCore import QAbstractListModel, QModelIndex, Qt, QThread, Signal, QSize, QObject
-from PySide6.QtGui import QPixmap, QPixmapCache, QColor, QIcon
+from PySide6.QtGui import QPixmap, QPixmapCache, QColor, QIcon, QPainter, QPainterPath, QPen, QFont, QFontMetrics
+from PySide6.QtCore import QRectF
+from PySide6.QtWidgets import QStyledItemDelegate, QStyle
 from PySide6.QtWidgets import QListView, QAbstractItemView, QMessageBox, QLabel, QWidget, QVBoxLayout, QPushButton, QHBoxLayout, QFrame
 from PIL import Image
 from .. import scan, imaging
 from ..paths import sub
 
 THUMB = 168
+BADGE_ROLE = Qt.UserRole + 1
+PILL = {"good": ("#dff5e6", "#15703a"), "bad": ("#e9edf0", "#4b5d68"), "warn": ("#fff0c9", "#8a5a00"), "info": ("#e1ecff", "#1f4fa3"), "alert": ("#ffe1dc", "#a3321f")}
+FLAG_NAMES = {"lowres": "Small picture", "ai": "Possible AI", "blurry": "Blurry", "illustration": "Illustration", "ai": "Possible AI", "collage": "Collage", "noface": "No face", "manyfaces": "Many faces",
+              "unclearface": "Unclear face", "duplicate": "Duplicate", "similar": "Similar", "smallface": "Small face"}
 
 
 class Job(QThread):
@@ -99,6 +105,13 @@ class PhotoModel(QAbstractListModel):
             return os.path.basename(p["path"]) + (f"\n{mark}" if mark else "") + (f"\n{tags}" if tags and not mark else "")
         if role == Qt.ToolTipRole:
             return p["path"] + "".join(f"\n- {f['reason']}" for f in fl)
+        if role == BADGE_ROLE:
+            if p["decision"] == "include":
+                return [("Included", "good")]
+            if p["decision"] == "exclude":
+                return [("Excluded", "bad")]
+            codes = sorted({f["code"] for f in fl})
+            return [(FLAG_NAMES.get(c, c.replace("_", " ").capitalize()), "warn") for c in codes[:2]] + ([(f"+{len(codes) - 2}", "warn")] if len(codes) > 2 else [])
         if role == Qt.AccessibleTextRole:
             return os.path.basename(p["path"]) + (", flagged: " + ", ".join(f["code"] for f in fl) if fl else "")
         return None
@@ -123,6 +136,9 @@ class FaceModel(PhotoModel):
                 return QIcon(pixmap(face_crop_path(self.db, fid), f"f{fid}"))
             except Exception:
                 return QIcon(pixmap("", "none"))
+        if role == BADGE_ROLE:
+            return [({"auto": "Suggested", "confirmed": "Confirmed", "uncertain": "Check", "unclear": "Unclear"}.get(i["state"], i["state"]),
+                     {"confirmed": "good", "uncertain": "alert", "unclear": "bad"}.get(i["state"], "info"))]
         if role == Qt.DisplayRole:
             return {"auto": "Suggested", "confirmed": "Confirmed", "uncertain": "Uncertain, please check", "unclear": "Unclear"}.get(i["state"], i["state"])
         if role == Qt.ToolTipRole:
@@ -130,13 +146,65 @@ class FaceModel(PhotoModel):
         return None
 
 
-def make_grid(model, size=THUMB, multi=True):
+class TileDelegate(QStyledItemDelegate):
+    """Draws each photo as a rounded card: picture cropped to fill, status pill, file name underneath."""
+    def __init__(self, size, show_name=True, parent=None):
+        super().__init__(parent)
+        self.size, self.show_name = size, show_name
+
+    def sizeHint(self, option, index):
+        return QSize(self.size + 16, self.size + (46 if self.show_name else 18))
+
+    def paint(self, p, option, index):
+        p.save(); p.setRenderHint(QPainter.Antialiasing); p.setRenderHint(QPainter.SmoothPixmapTransform)
+        r = QRectF(option.rect).adjusted(6, 6, -6, -6)
+        sel, hov = bool(option.state & QStyle.State_Selected), bool(option.state & QStyle.State_MouseOver)
+        card = QPainterPath(); card.addRoundedRect(r, 12, 12)
+        p.fillPath(card, QColor("#ffffff"))
+        p.setPen(QPen(QColor("#0fa392") if sel else (QColor("#8fcfc8") if hov else QColor("#d3e3e5")), 3 if sel else 1)); p.drawPath(card)
+        pic = QRectF(r.x() + 5, r.y() + 5, r.width() - 10, self.size - 10 + 6)
+        icon = index.data(Qt.DecorationRole)
+        pm = icon.pixmap(QSize(self.size * 2, self.size * 2)) if icon else QPixmap()
+        clip = QPainterPath(); clip.addRoundedRect(pic, 8, 8)
+        p.setClipPath(clip)
+        if not pm.isNull():
+            k = max(pic.width() / pm.width(), pic.height() / pm.height())
+            w, h = pm.width() * k, pm.height() * k
+            p.drawPixmap(QRectF(pic.center().x() - w / 2, pic.center().y() - h / 2, w, h), pm, QRectF(pm.rect()))
+        if sel:
+            p.fillRect(pic, QColor(15, 163, 146, 55))
+        p.setClipping(False)
+        badges = index.data(BADGE_ROLE) or []
+        f = QFont(option.font); f.setPixelSize(11); f.setBold(True); p.setFont(f); fm = QFontMetrics(f)
+        x = pic.x() + 6
+        for text, kind in badges:
+            bg, fg = PILL.get(kind, PILL["info"])
+            w = fm.horizontalAdvance(text) + 14
+            if x + w > pic.right() - 4:
+                break
+            pr = QRectF(x, pic.bottom() - 24, w, 19)
+            p.setPen(Qt.NoPen); p.setBrush(QColor(bg)); p.drawRoundedRect(pr, 9.5, 9.5)
+            p.setPen(QColor(fg)); p.drawText(pr, Qt.AlignCenter, text)
+            x += w + 4
+        if self.show_name:
+            name = (index.data(Qt.DisplayRole) or "").split("\n")[0]
+            f2 = QFont(option.font); f2.setPixelSize(12); p.setFont(f2)
+            p.setPen(QColor("#12303a"))
+            tr = QRectF(r.x() + 8, pic.bottom() + 4, r.width() - 16, 20)
+            p.drawText(tr, Qt.AlignVCenter | Qt.AlignLeft, QFontMetrics(f2).elidedText(name, Qt.ElideMiddle, int(tr.width())))
+        p.restore()
+
+
+def make_grid(model, size=THUMB, multi=True, names=True):
     v = QListView()
     v.setViewMode(QListView.IconMode)
     v.setResizeMode(QListView.Adjust)
     v.setMovement(QListView.Static)
     v.setIconSize(QSize(size, size))
-    v.setGridSize(QSize(size + 28, size + 58))
+    v.setItemDelegate(TileDelegate(size, names, v))
+    v.setGridSize(QSize(size + 16, size + (46 if names else 18)))
+    v.setSpacing(2)
+    v.setMouseTracking(True)
     v.setUniformItemSizes(True)
     v.setWordWrap(True)
     v.setSelectionMode(QAbstractItemView.ExtendedSelection if multi else QAbstractItemView.SingleSelection)
@@ -186,8 +254,21 @@ def heading(text, sub_text=""):
 
 
 def empty_state(text):
+    """Friendly centred message used when a page has nothing to show yet."""
     l = QLabel(text)
     l.setAlignment(Qt.AlignCenter)
     l.setWordWrap(True)
-    l.setObjectName("muted")
+    l.setObjectName("empty")
     return l
+
+
+def round_pixmap(pm, size):
+    """Square-crop a picture and clip it to a circle (used for profile pictures)."""
+    out = QPixmap(size * 2, size * 2); out.fill(Qt.transparent)
+    if pm.isNull():
+        return out
+    side = min(pm.width(), pm.height())
+    sq = pm.copy((pm.width() - side) // 2, (pm.height() - side) // 2, side, side).scaled(size * 2, size * 2, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    p = QPainter(out); p.setRenderHint(QPainter.Antialiasing)
+    path = QPainterPath(); path.addEllipse(0, 0, size * 2, size * 2); p.setClipPath(path); p.drawPixmap(0, 0, sq); p.end()
+    return out

@@ -57,6 +57,8 @@ def stylesheet(app=None):
     QPushButton#primary:disabled {{ background: #bcd6d3; color: #f1f7f7; border-color: #bcd6d3; }}
     QPushButton:focus, QLineEdit:focus, QComboBox:focus, QListView:focus, QListWidget:focus, QTreeWidget:focus {{ border: 2px solid {CORAL}; }}
     QLineEdit, QComboBox, QSpinBox, QPlainTextEdit {{ background: white; border: 1px solid #b9d3d6; border-radius: 8px; padding: 6px 8px; min-height: 22px; selection-background-color: {TEAL}; }}
+    QComboBox::drop-down {{ border: none; width: 26px; }}
+    QComboBox::down-arrow {{ image: url({resource('assets/chevron.svg').as_posix()}); width: 12px; height: 12px; }}
     QComboBox QAbstractItemView {{ background: white; selection-background-color: {TEAL}; selection-color: white; }}
     QListView, QListWidget, QTreeWidget, QTableWidget {{ background: white; border: 1px solid #c8dcde; border-radius: 10px; alternate-background-color: #f1f8f8; }}
     QListView::item:selected, QListWidget::item:selected, QTreeWidget::item:selected {{ background: {TEAL}; color: white; border-radius: 6px; }}
@@ -74,7 +76,15 @@ def stylesheet(app=None):
     QScrollBar::handle:horizontal {{ background: #b3cfd2; border-radius: 6px; min-width: 30px; }}
     QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
     QStatusBar {{ background: #dff0ef; color: {DEEP}; }}
-    QSplitter::handle {{ background: #cfe3e4; }}
+        #empty {{ color: #52707a; font-size: 14px; padding: 14px; background: rgba(255,255,255,0.7); border: 1px dashed #b3d2d4; border-radius: 12px; }}
+    #previewcard {{ background: white; border: 1px solid #c8dcde; border-radius: 12px; color: #6b8791; font-size: 14px; padding: 8px; }}
+    QPushButton#danger {{ color: #a3321f; border-color: #f0b9b0; }}
+    QPushButton#danger:hover {{ background: #ffe9e5; border-color: #ff7060; }}
+    #peoplelist {{ padding: 6px; }}
+    #peoplelist::item {{ padding: 8px; border-radius: 10px; color: #12303a; }}
+    #peoplelist::item:selected {{ background: #d9f3ef; color: #0a3f5c; border: 1px solid #0fa392; }}
+    #peoplelist::item:hover:!selected {{ background: #eef7f6; }}
+    QSplitter::handle {{ background: transparent; width: 10px; }}
     QToolTip {{ background: #fffbe6; color: #12303a; border: 1px solid #e0c870; padding: 4px; }}
     QMessageBox {{ background: white; }}
     """
@@ -87,7 +97,10 @@ def page_icon(name):
     p.setBrush(QColor(PAGE_COLORS[name])); p.setPen(Qt.NoPen); p.drawRoundedRect(2, 2, 36, 36, 10, 10)
     f = QFont("Segoe UI"); f.setBold(True); f.setPixelSize(22); p.setFont(f); p.setPen(QColor("white"))
     p.drawText(pm.rect(), Qt.AlignCenter, name[0]); p.end()
-    return QIcon(pm)
+    ic = QIcon(pm)
+    for mode in (QIcon.Selected, QIcon.Active):
+        ic.addPixmap(pm, mode)
+    return ic
 
 
 class MainWindow(QMainWindow):

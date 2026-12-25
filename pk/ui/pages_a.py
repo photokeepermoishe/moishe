@@ -202,11 +202,11 @@ class ReviewPage(Page):
         self.grid.selectionModel().selectionChanged.connect(self.on_select)
         sp.addWidget(self.grid)
         side = QWidget(); sl = QVBoxLayout(side)
-        self.preview = QLabel(); self.preview.setMinimumSize(300, 240); self.preview.setAlignment(Qt.AlignCenter); self.preview.setAccessibleName("Photo preview")
+        self.preview = QLabel(); self.preview.setMinimumSize(300, 240); self.preview.setAlignment(Qt.AlignCenter); self.preview.setAccessibleName("Photo preview"); self.preview.setObjectName("previewcard")
         self.detail = QLabel(); self.detail.setWordWrap(True); self.detail.setTextInteractionFlags(Qt.TextSelectableByMouse)
         sl.addWidget(self.preview, 1); sl.addWidget(self.detail)
         r = QHBoxLayout()
-        self.inc = btn("Include (I)", lambda: self.decide("include"), True); self.exc = btn("Exclude (X)", lambda: self.decide("exclude"))
+        self.inc = btn("Include (I)", lambda: self.decide("include"), True); self.exc = btn("Exclude (X)", lambda: self.decide("exclude")); self.exc.setObjectName("danger")
         r.addWidget(self.inc); r.addWidget(self.exc); sl.addLayout(r)
         self.keep = btn("Keep this one, exclude the others in its group", self.keep_one)
         self.trash = btn("Send excluded duplicates to the Recycle Bin...", self.trash_dups)
@@ -264,7 +264,7 @@ class ReviewPage(Page):
         self.keep.setEnabled(bool(g) and len(ids) == 1)
         self.trash.setEnabled(self.db.one("SELECT 1 FROM photos p JOIN dupgroups d ON d.photo_id=p.id WHERE p.decision='exclude' AND d.keeper=0 AND p.missing=0") is not None)
         if not ids:
-            self.preview.clear(); self.detail.setText("Select a photo to see why it was flagged."); return
+            self.preview.clear(); self.preview.setText("Pick a photo on the left\nto see it here"); self.detail.setText("Flags explain why a photo needs your attention."); return
         pid = ids[-1]
         try:
             pm = QPixmap(preview_path(self.db, pid))
@@ -328,7 +328,7 @@ class PeoplePage(Page):
         l.addWidget(heading("People", "Name each group and fix mistakes. Matching is a guess, so uncertain faces wait here for you instead of being sorted silently."))
         sp = QSplitter()
         left = QWidget(); ll = QVBoxLayout(left); ll.setContentsMargins(0, 0, 0, 0)
-        self.lst = QListWidget(); self.lst.setIconSize(QSize(48, 48)); self.lst.setAccessibleName("People")
+        self.lst = QListWidget(); self.lst.setIconSize(QSize(48, 48)); self.lst.setAccessibleName("People"); self.lst.setObjectName("peoplelist"); self.lst.setMinimumWidth(230); self.lst.setSpacing(2)
         self.lst.currentItemChanged.connect(self.pick)
         ll.addWidget(self.lst)
         sp.addWidget(left)
@@ -341,7 +341,7 @@ class PeoplePage(Page):
         rl.addLayout(row)
         self.banner = QFrame(); bl = QHBoxLayout(self.banner); self.banner_t = QLabel("A clearer portrait is available."); bl.addWidget(self.banner_t, 1)
         self.banner_b = btn("Use it", self.use_suggested); bl.addWidget(self.banner_b); self.banner.setObjectName("note"); rl.addWidget(self.banner)
-        self.grid = make_grid(self.model, 130)
+        self.grid = make_grid(self.model, 130, names=False)
         self.grid.selectionModel().selectionChanged.connect(self.update_buttons)
         rl.addWidget(self.grid, 1)
         act = QHBoxLayout()
@@ -391,7 +391,7 @@ class PeoplePage(Page):
             fid = p["profile_face"] or (self.face_ids(p["id"]) or [None])[0]
             if fid:
                 try:
-                    it.setIcon(QIcon(pixmap(face_crop_path(self.db, fid), f"f{fid}")))
+                    it.setIcon(QIcon(round_pixmap(pixmap(face_crop_path(self.db, fid), f"f{fid}"), 48)))
                 except Exception:
                     pass
             self.lst.addItem(it)
@@ -528,7 +528,7 @@ class LibraryPage(Page):
         self.grid.selectionModel().selectionChanged.connect(self.on_select)
         sp.addWidget(self.grid)
         side = QWidget(); sl = QVBoxLayout(side)
-        self.preview = QLabel(); self.preview.setMinimumSize(280, 220); self.preview.setAlignment(Qt.AlignCenter)
+        self.preview = QLabel(); self.preview.setMinimumSize(280, 220); self.preview.setAlignment(Qt.AlignCenter); self.preview.setObjectName("previewcard")
         self.detail = QLabel(); self.detail.setWordWrap(True); self.detail.setTextInteractionFlags(Qt.TextSelectableByMouse)
         sl.addWidget(self.preview, 1); sl.addWidget(self.detail)
         r = QHBoxLayout()
@@ -613,7 +613,7 @@ class LibraryPage(Page):
         ids = self.sel()
         self.board_sel.setEnabled(bool(ids)); self.board_all.setEnabled(self.model.rowCount() > 0)
         if not ids:
-            self.preview.clear(); self.detail.setText(""); return
+            self.preview.clear(); self.preview.setText("Pick a photo on the left\nto see it here"); self.detail.setText(""); return
         pid = ids[-1]
         try:
             self.preview.setPixmap(QPixmap(preview_path(self.db, pid)).scaled(self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
