@@ -12,7 +12,7 @@ from ..paths import sub
 THUMB = 168
 BADGE_ROLE = Qt.UserRole + 1
 PILL = {"good": ("#dff5e6", "#15703a"), "bad": ("#e9edf0", "#4b5d68"), "warn": ("#fff0c9", "#8a5a00"), "info": ("#e1ecff", "#1f4fa3"), "alert": ("#ffe1dc", "#a3321f")}
-FLAG_NAMES = {"lowres": "Small picture", "ai": "Possible AI", "blurry": "Blurry", "illustration": "Illustration", "ai": "Possible AI", "collage": "Collage", "noface": "No face", "manyfaces": "Many faces",
+FLAG_NAMES = {"lowres": "Small picture", "ai": "Possible AI", "blurry": "Blurry", "illustration": "Illustration", "collage": "Collage", "noface": "No face", "manyfaces": "Many faces",
               "unclearface": "Unclear face", "duplicate": "Duplicate", "similar": "Similar", "smallface": "Small face"}
 
 

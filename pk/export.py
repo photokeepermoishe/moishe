@@ -127,7 +127,7 @@ def run_job(db, job_id, progress=None, should_stop=lambda: False):
                 db.q("UPDATE photos SET path=? WHERE id=?", (dst, op["photo_id"]))
             db.q("UPDATE ops SET state='done',dst=? WHERE id=?", (dst, op["id"]))
         except Exception as e:
-            db.q("UPDATE ops SET state='error',sha256=sha256 WHERE id=?", (op["id"],))
+            db.q("UPDATE ops SET state='error',error=? WHERE id=?", (str(e)[:300], op["id"]))
             db.log("export-error", f"{op['src']}: {e}")
         db.commit()
         done += 1
@@ -156,6 +156,9 @@ def undo_job(db, job_id, progress=None):
                     os.rename(op["dst"], op["src"])
                 except OSError:
                     _copy_verified(op["dst"], op["src"])
+                    if op["sha256"] and imaging.sha256_file(op["src"]) != op["sha256"]:
+                        os.remove(op["src"])
+                        raise IOError("The restored copy did not match; the exported file was left in place")
                     os.remove(op["dst"])
                 db.q("UPDATE photos SET path=? WHERE id=?", (op["src"], op["photo_id"]))
             else:

@@ -27,7 +27,7 @@ class NamePeopleDialog(QDialog):
         self.stats = dict(named=0, merged=0, yes=0, no=0)
         l = QVBoxLayout(self)
         self.stack = QStackedWidget(); l.addWidget(self.stack)
-        self.stack.addWidget(self.build_name_page()); self.stack.addWidget(self.build_check_page()); self.stack.addWidget(self.build_done_page())
+        self.stack.addWidget(self.build_name_page()); self.stack.addWidget(self.build_check_page()); self.stack.addWidget(self.build_done_page()); self.stack.addWidget(self.build_merge_page())
         QShortcut(QKeySequence("Y"), self, activated=lambda: self.answer("yes"))
         QShortcut(QKeySequence("N"), self, activated=lambda: self.answer("no"))
         QShortcut(QKeySequence("S"), self, activated=lambda: self.answer("unsure"))
@@ -144,7 +144,74 @@ class NamePeopleDialog(QDialog):
         row.addStretch(); row.addWidget(fin); l.addLayout(row); l.addStretch()
         return w
 
-    def start_checks(self):
+    # ---------- part 1b: "are these the same person?" ----------
+    def build_merge_page(self):
+        w = QWidget(); l = QVBoxLayout(w)
+        self.step3 = QLabel(); self.step3.setObjectName("chip"); self.step3.setProperty("kind", "work"); l.addWidget(self.step3, 0, Qt.AlignLeft)
+        t = QLabel("Are these the same person?"); t.setObjectName("h1"); l.addWidget(t)
+        self.msub = QLabel("The app found two groups that look alike."); self.msub.setObjectName("muted"); l.addWidget(self.msub)
+        row = QHBoxLayout(); self.mside = []
+        for _ in range(2):
+            card = QFrame(); card.setObjectName("statuscard"); cl = QVBoxLayout(card)
+            title = QLabel(); title.setObjectName("settingtitle"); cl.addWidget(title)
+            g = QGridLayout(); labs = []
+            for i in range(4):
+                lab = QLabel(); lab.setFixedSize(130, 130); lab.setAlignment(Qt.AlignCenter); lab.setStyleSheet("background:#e9f3f2; border-radius:12px;")
+                g.addWidget(lab, i // 2, i % 2); labs.append(lab)
+            cl.addLayout(g); row.addWidget(card); self.mside.append((title, labs))
+        l.addLayout(row)
+        b = QHBoxLayout()
+        yes = QPushButton("Yes, same person (Y)"); yes.setObjectName("bigbtn"); yes.clicked.connect(lambda: self.answer_merge("yes"))
+        no = QPushButton("No, different (N)"); no.setObjectName("danger"); no.clicked.connect(lambda: self.answer_merge("no"))
+        un = QPushButton("Not sure (S)"); un.clicked.connect(lambda: self.answer_merge("unsure"))
+        fin = QPushButton("Finish later"); fin.clicked.connect(self.finish)
+        for x in (yes, no, un): b.addWidget(x)
+        b.addStretch(); b.addWidget(fin); l.addLayout(b); l.addStretch()
+        return w
+
+    def start_merges(self):
+        self.pairs = people.merge_suggestions(self.db); self.mi = 0
+        self.show_merge()
+
+    def show_merge(self):
+        while self.mi < len(self.pairs):
+            a, b, _ = self.pairs[self.mi]
+            if self.db.one("SELECT 1 FROM people WHERE id=?", (a,)) and self.db.one("SELECT 1 FROM people WHERE id=?", (b,)):
+                break
+            self.mi += 1
+        if self.mi >= len(self.pairs):
+            return self.start_checks(skip_merge=True)
+        a, b, sim = self.pairs[self.mi]; self.cur_pair = (a, b)
+        self.step3.setText(f"Suggestion {self.mi + 1} of {len(self.pairs)}")
+        for (title, labs), pid in zip(self.mside, (a, b)):
+            nm = self.db.one("SELECT name FROM people WHERE id=?", (pid,))["name"]
+            title.setText(nm or "Not named yet")
+            faces = [r["id"] for r in self.db.all("SELECT id FROM faces WHERE person_id=? AND state!='unclear' ORDER BY quality DESC LIMIT 4", (pid,))]
+            for i, lab in enumerate(labs):
+                if i < len(faces):
+                    lab.setPixmap(_pm(self.db, faces[i], 130)); lab.show()
+                else:
+                    lab.clear(); lab.hide()
+        self.stack.setCurrentIndex(3)
+
+    def answer_merge(self, what):
+        if self.stack.currentIndex() != 3:
+            return
+        a, b = self.cur_pair
+        if what == "yes":
+            na = self.db.one("SELECT name FROM people WHERE id=?", (a,))["name"]
+            if na:  # keep the named one
+                people.merge(self.db, b, a)
+            else:
+                people.merge(self.db, a, b)
+            self.stats["merged"] += 1
+        elif what == "no":
+            people.say_not_same(self.db, a, b)
+        self.mi += 1; self.show_merge()
+
+    def start_checks(self, skip_merge=False):
+        if not skip_merge and people.merge_suggestions(self.db):
+            return self.start_merges()
         self.checks = self.uncertain_faces(); self.ci = 0
         if not self.checks:
             return self.finish()
@@ -170,6 +237,8 @@ class NamePeopleDialog(QDialog):
         self.stack.setCurrentIndex(1)
 
     def answer(self, what):
+        if self.stack.currentIndex() == 3:
+            return self.answer_merge(what)
         if self.stack.currentIndex() != 1:
             return
         if what == "yes":

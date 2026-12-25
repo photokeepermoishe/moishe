@@ -185,3 +185,34 @@ def keep_seeds(db, per_person=8):
         for r in rows:
             db.q("INSERT INTO seeds(person_id,emb,quality) VALUES(?,?,?)", (p["id"], r["emb"], r["quality"]))
     db.commit()
+
+
+def merge_suggestions(db, limit=40):
+    """Pairs of groups whose average faces look alike enough that they may be the same person (people often get split in two)."""
+    cents = {}
+    for pe in db.all("SELECT id,name FROM people"):
+        ex, _ = _exemplars(db, pe["id"])
+        if ex is None:
+            continue
+        c = ex.mean(axis=0); nrm = np.linalg.norm(c)
+        if nrm > 0:
+            cents[pe["id"]] = (c / nrm, pe["name"] or "")
+    lo = thresholds(db)["match"]
+    skip = {(r["a"], r["b"]) for r in db.all("SELECT a,b FROM not_same")}
+    ids = sorted(cents); out = []
+    for i, a in enumerate(ids):
+        for b in ids[i + 1:]:
+            if cents[a][1] and cents[b][1]:
+                continue  # both already named: the user decided they are different people
+            if (a, b) in skip:
+                continue
+            sim = float(cents[a][0] @ cents[b][0])
+            if sim >= lo:
+                out.append((a, b, sim))
+    out.sort(key=lambda t: -t[2])
+    return out[:limit]
+
+
+def say_not_same(db, a, b):
+    a, b = sorted((a, b))
+    db.q("INSERT OR IGNORE INTO not_same VALUES(?,?)", (a, b)); db.log("not-same", f"{a},{b}"); db.commit()

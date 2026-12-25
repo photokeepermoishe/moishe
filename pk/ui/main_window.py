@@ -233,7 +233,7 @@ class MainWindow(QMainWindow):
                         if self.cancelled:
                             raise InterruptedError("cancelled")
                         self.prog.emit(d, n)
-                    self.fin.emit(updater.download(found[1], cb, expected=found[2] or 0), "")
+                    self.fin.emit(updater.download(found[1], cb, expected=found[2] or 0, digest=found[3] if len(found) > 3 else ""), "")
                 except Exception as ex:
                     self.fin.emit("", str(ex))
         t = D(self); self._dl = t

@@ -14,7 +14,9 @@ def _popcount_rows(x):
 
 
 def near_groups(items, bits=NEAR_DUP_BITS):
-    """items: list of (photo_id, dhash_unsigned). Union photos within `bits` of each other."""
+    """items: list of (photo_id, dhash_unsigned). Union photos within `bits` of each other.
+    Fast for big libraries: the 64-bit hash is cut into bits+1 pieces; two hashes that differ in at most `bits` places must
+    match exactly in at least one piece, so only photos sharing a piece are compared."""
     n = len(items)
     parent = list(range(n))
 
@@ -24,12 +26,26 @@ def near_groups(items, bits=NEAR_DUP_BITS):
             a = parent[a]
         return a
     arr = np.array([h for _, h in items], dtype=np.uint64)
-    for i in range(n - 1):
-        d = _popcount_rows(arr[i + 1:] ^ arr[i])
-        for j in np.nonzero(d <= bits)[0]:
-            ra, rb = find(i), find(i + 1 + int(j))
-            if ra != rb:
-                parent[ra] = rb
+    k = bits + 1
+    edges = [round(i * 64 / k) for i in range(k + 1)]
+    seen = set()
+    for c in range(k):
+        lo, hi = edges[c], edges[c + 1]
+        keys = (arr >> np.uint64(lo)) & np.uint64((1 << (hi - lo)) - 1)
+        order = np.argsort(keys, kind="stable")
+        sk = keys[order]
+        cuts = np.flatnonzero(np.diff(sk)) + 1
+        for grp in np.split(order, cuts):
+            if len(grp) < 2:
+                continue
+            for pos in range(len(grp) - 1):
+                i = int(grp[pos]); rest = grp[pos + 1:]
+                d = _popcount_rows(arr[rest] ^ arr[i])
+                for j in rest[d <= bits]:
+                    j = int(j)
+                    ra, rb = find(i), find(j)
+                    if ra != rb:
+                        parent[ra] = rb
     groups = {}
     for i in range(n):
         groups.setdefault(find(i), []).append(items[i][0])

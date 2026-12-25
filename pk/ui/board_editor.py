@@ -131,6 +131,7 @@ class Editor(QWidget):
         super().__init__()
         self.win, self.db, self.page = win, win.db, page
         self.board = None; self.bid = None; self.undo, self.redo = [], []; self.items = {}; self.pix = {}
+        self.commit_t = QTimer(self); self.commit_t.setSingleShot(True); self.commit_t.setInterval(600); self.commit_t.timeout.connect(self.commit)
         self.save_t = QTimer(self); self.save_t.setSingleShot(True); self.save_t.setInterval(700); self.save_t.timeout.connect(self.save)
         self.up_t = QTimer(self); self.up_t.setInterval(40); self.up_t.timeout.connect(self.upgrade_one); self.queue = []
         l = QVBoxLayout(self)
@@ -151,8 +152,8 @@ class Editor(QWidget):
         mk = lambda a, b, key: self._slider(a, b, key)
         self.s_rot = mk(-180, 180, "rot"); self.s_zoom = mk(100, 300, "zoom"); self.s_px = mk(-100, 100, "px"); self.s_py = mk(-100, 100, "py")
         pf.addRow("Rotate", self.s_rot); pf.addRow("Crop zoom", self.s_zoom); pf.addRow("Crop: left or right", self.s_px); pf.addRow("Crop: up or down", self.s_py)
-        self.txt = QLineEdit(); self.txt.setAccessibleName("Text"); self.txt.textEdited.connect(lambda t: self.set_prop("text", t)); pf.addRow("Text", self.txt)
-        self.size = QSpinBox(); self.size.setRange(16, 300); self.size.valueChanged.connect(lambda v: self.set_prop("size", v)); pf.addRow("Text size", self.size)
+        self.txt = QLineEdit(); self.txt.setAccessibleName("Text"); self.txt.textEdited.connect(lambda t: self.set_prop("text", t)); self.txt.editingFinished.connect(self.commit); pf.addRow("Text", self.txt)
+        self.size = QSpinBox(); self.size.setRange(16, 300); self.size.valueChanged.connect(lambda v: (self.set_prop("size", v), self.commit_t.start())); pf.addRow("Text size", self.size)
         self.col_b = btn("Text color...", self.pick_color); pf.addRow(self.col_b)
         r = QHBoxLayout(); r.addWidget(btn("Bring forward", lambda: self.zorder(1))); r.addWidget(btn("Send back", lambda: self.zorder(-1))); r.addWidget(btn("Remove", self.remove_sel)); pf.addRow(r)
         self.hint = QLabel("Drag to move. Select an item to resize (corner handle), rotate and crop. Arrow keys nudge, Delete removes, Ctrl+Z undoes."); self.hint.setObjectName("muted"); self.hint.setWordWrap(True)
@@ -280,7 +281,7 @@ class Editor(QWidget):
     def set_prop(self, key, val):
         s = self.sel_item()
         if s:
-            s.d[key] = val; s.sync(); self.save_t.start(); self._pending = True
+            s.d[key] = val; s.sync(); self.save_t.start()
 
     def pick_color(self):
         s = self.sel_item()

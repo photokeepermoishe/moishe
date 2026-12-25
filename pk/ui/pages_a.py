@@ -230,7 +230,7 @@ class ImportPage(Page):
 
 
 class ReviewPage(Page):
-    VIEWS = ["Needs review", "Duplicates and similar shots", "Ready to approve", "Included", "Excluded", "All photos"]
+    VIEWS = ["Needs review", "Duplicates and similar shots", "Included", "Excluded", "All photos"]
 
     def __init__(self, win):
         super().__init__(win)
@@ -278,7 +278,7 @@ class ReviewPage(Page):
     def query(self):
         v = self.view.currentText()
         base = f"SELECT p.id FROM photos p WHERE {VISIBLE}"
-        order = " ORDER BY p.path"
+        order = " ORDER BY p.path"; args = []
         if v == "Needs review":
             base += " AND p.decision IS NULL AND p.id IN (SELECT photo_id FROM flags)"
         elif v.startswith("Duplicates"):
@@ -291,8 +291,8 @@ class ReviewPage(Page):
             base += " AND p.decision='exclude'"
         code = self.flag.currentData()
         if code:
-            base += f" AND p.id IN (SELECT photo_id FROM flags WHERE code='{code}')"
-        return [r["id"] for r in self.db.all(base + order)]
+            base += " AND p.id IN (SELECT photo_id FROM flags WHERE code=?)"; args.append(code)
+        return [r["id"] for r in self.db.all(base + order, args)]
 
     def load(self):
         ids = self.query()
@@ -436,17 +436,25 @@ class PeoplePage(Page):
         self.lst.blockSignals(True)
         self.lst.clear()
         n_unc = len(self.face_ids(self.UNCLEAR))
+        nfaces, nunc, firstface, nphotos = {}, {}, {}, {}
+        for r in self.db.all(f"""SELECT f.person_id pid, f.id fid, f.state st FROM faces f JOIN photos p ON p.id=f.photo_id
+                                 WHERE f.person_id IS NOT NULL AND f.state!='unclear' AND p.decision='include' AND {VISIBLE}
+                                 ORDER BY f.quality DESC"""):
+            nfaces[r["pid"]] = nfaces.get(r["pid"], 0) + 1
+            nunc[r["pid"]] = nunc.get(r["pid"], 0) + (r["st"] == "uncertain")
+            firstface.setdefault(r["pid"], r["fid"])
+        for r in self.db.all(f"""SELECT f.person_id pid, COUNT(DISTINCT p.id) n FROM photos p JOIN faces f ON f.photo_id=p.id
+                                 WHERE f.state IN ('auto','confirmed') AND f.person_id IS NOT NULL AND {people.ELIGIBLE} GROUP BY f.person_id"""):
+            nphotos[r["pid"]] = r["n"]
         rows = []
         for p in self.db.all("SELECT id,name,profile_face FROM people ORDER BY name='' , name, id"):
-            ids = self.face_ids(p["id"])
-            if not ids and not p["name"]:
+            if not nfaces.get(p["id"]) and not p["name"]:
                 continue
-            unc = self.db.one(f"SELECT COUNT(*) c FROM faces WHERE person_id=? AND state='uncertain'", (p["id"],))["c"]
-            rows.append((p, len(ids), unc))
+            rows.append((p, nfaces.get(p["id"], 0), nunc.get(p["id"], 0)))
         for p, n, unc in rows:
-            it = QListWidgetItem(f"{self.label(p)}\n{len(people.album(self.db, p["id"]))} photo(s)" + (f", {unc} to check" if unc else ""))
+            it = QListWidgetItem(f"{self.label(p)}\n{nphotos.get(p['id'], 0)} photo(s)" + (f", {unc} to check" if unc else ""))
             it.setData(Qt.UserRole, p["id"])
-            fid = p["profile_face"] or (self.face_ids(p["id"]) or [None])[0]
+            fid = p["profile_face"] or firstface.get(p["id"])
             if fid:
                 try:
                     it.setIcon(QIcon(round_pixmap(pixmap(face_crop_path(self.db, fid), f"f{fid}"), 48)))
@@ -569,7 +577,7 @@ class LibraryPage(Page):
         self.person = QComboBox(); self.date = QComboBox(); self.folder = QComboBox(); self.status = QComboBox()
         for c, n in ((self.person, "Person"), (self.date, "Month"), (self.folder, "Folder or collection"), (self.status, "Status")):
             c.setAccessibleName(n); c.currentIndexChanged.connect(self.load)
-        self.status.addItems(["Any status", "Included", "Excluded", "Needs review", "Ready to approve", "In duplicate groups"])
+        self.status.addItems(["Any status", "Included", "Excluded", "Needs review", "In duplicate groups"])
         for w in (self.q, self.person, self.date, self.folder, self.status):
             f.addWidget(w, 2 if w is self.q else 1)
         l.addLayout(f)

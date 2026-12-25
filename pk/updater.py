@@ -14,7 +14,7 @@ def parse_release(data):
         return None
     for a in data.get("assets", []):
         if a.get("name") == ASSET:
-            return int(m.group(1)), a.get("browser_download_url"), a.get("size", 0)
+            return int(m.group(1)), a.get("browser_download_url"), a.get("size", 0), (a.get("digest") or "")
     return None
 
 
@@ -26,7 +26,7 @@ def check(repo=REPO, current=BUILD, opener=urllib.request.urlopen):
     return found if found and found[0] > current else None
 
 
-def download(url, progress=None, opener=urllib.request.urlopen, expected=0, tries=3):
+def download(url, progress=None, opener=urllib.request.urlopen, expected=0, tries=3, digest=""):
     """Download the installer and make sure every byte arrived (size must match what GitHub reported). Retries on a short download."""
     last = "unknown problem"
     for attempt in range(tries):
@@ -46,6 +46,14 @@ def download(url, progress=None, opener=urllib.request.urlopen, expected=0, trie
             want = expected or total
             if size < 1_000_000 or (want and size != want):
                 raise IOError(f"The download stopped early ({size:,} of {want:,} bytes).")
+            if digest.startswith("sha256:"):  # GitHub publishes a fingerprint for every release file
+                import hashlib
+                h = hashlib.sha256()
+                with open(dest, "rb") as f:
+                    for blk in iter(lambda: f.read(1 << 20), b""):
+                        h.update(blk)
+                if h.hexdigest().lower() != digest[7:].lower():
+                    raise IOError("The downloaded file does not match its fingerprint, so it was not used.")
             return dest
         except InterruptedError:
             raise

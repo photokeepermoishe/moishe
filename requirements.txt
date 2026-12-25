@@ -1,4 +1,4 @@
-# Python 3.11, 3.12 or 3.13 (64-bit)
+# Python 3.12 or 3.13 (64-bit)
 PySide6-Essentials>=6.6
 numpy
 pillow
