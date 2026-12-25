@@ -81,7 +81,7 @@ class Scanner:
         path = row["path"]
         try:
             sha = imaging.sha256_file(path)
-            im, size, info, exif = imaging.load(path)
+            im, size, info, exif = imaging.load(path, max_side=getattr(self.engine, "load_side", 1600))
             rgb = np.asarray(im)
             gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
             imaging.save_thumb(im, thumb_path(pid))

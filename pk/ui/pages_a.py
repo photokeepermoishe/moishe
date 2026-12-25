@@ -36,7 +36,7 @@ class ImportPage(Page):
     def __init__(self, win):
         super().__init__(win)
         l = QVBoxLayout(self)
-        l.addWidget(heading("Choose photo folders", "Start with a small test folder. Your photos are only read here. Nothing is uploaded, and nothing is moved until you export."))
+        l.addWidget(heading("Add your photos", "Pick a folder and press Scan. Your photos are only read. Nothing is uploaded and nothing is moved."))
         self.roots = QListWidget()
         self.roots.setAccessibleName("Photo folders")
         self.excl = QListWidget()
@@ -46,8 +46,12 @@ class ImportPage(Page):
         ab = QHBoxLayout(); ab.addWidget(btn("Add folder...", self.add_root, True)); ab.addWidget(btn("Remove", self.rm_root)); a.addLayout(ab)
         b = QVBoxLayout(); b.addWidget(QLabel("Subfolders to skip")); b.addWidget(self.excl)
         bb = QHBoxLayout(); bb.addWidget(btn("Skip a subfolder...", self.add_excl)); bb.addWidget(btn("Stop skipping", self.rm_excl)); b.addLayout(bb)
-        row.addLayout(a); row.addLayout(b)
+        self.adv = QWidget(); self.adv.setLayout(b); self.adv.hide()
+        self.adv_b = QPushButton("Skip some subfolders (advanced)"); self.adv_b.setObjectName("link"); self.adv_b.setCheckable(True)
+        self.adv_b.toggled.connect(lambda v: (self.adv.setVisible(v), self.adv_b.setText("Hide advanced options" if v else "Skip some subfolders (advanced)")))
+        row.addLayout(a); row.addWidget(self.adv)
         l.addLayout(row, 1)
+        l.addWidget(self.adv_b, 0, Qt.AlignLeft)
         self.models_note = QLabel()
         self.models_note.setWordWrap(True)
         self.models_note.setObjectName("warn")
@@ -139,6 +143,8 @@ class ImportPage(Page):
             return
         self.db.q("UPDATE photos SET hidden=0 WHERE root_id IN (SELECT id FROM roots)")
         self.db.commit()  # never leave a write open: the scan thread needs the database
+        if hasattr(self.win.engine, "set_quality"):
+            self.win.engine.set_quality(self.db.get("scan_quality", "balanced"))
         self.scanner = scan.Scanner(self.db, self.win.engine)
 
         def work(progress):
@@ -189,11 +195,16 @@ class ImportPage(Page):
         stopped = self.scanner._cancel.is_set()
         self.set_chip("Stopped" if stopped else "Finished", "stop" if stopped else "ok")
         self.bar.setRange(0, 1); self.bar.setValue(0 if stopped else 1); self.pct.setText("" if stopped else "100%"); self.cur.setText("")
-        self.msg.setText(("Stopped. Progress is saved. Press Scan to continue." if stopped else f"Scan finished: {n} new or changed photos analysed. Opening Review next.") if n or stopped else "Scan finished. Nothing new to analyse.")
+        self.msg.setText(("Stopped. Progress is saved. Press Scan to continue." if stopped else f"Scan finished: {n} new or changed photos analysed.") if n or stopped else "Scan finished. Nothing new to analyse.")
         self.win.statusBar().showMessage("Scan finished" if not stopped else "Scan stopped", 5000)
+        if not stopped:
+            k = review.approve_unflagged(self.db)  # photos with no problems are included automatically; you can still exclude any of them
+            people.assign_pending(self.db)
+            if k:
+                self.msg.setText(self.msg.text().replace(" Opening Review next.", "") + f" {k} photos without problems were included automatically.")
         self.refresh(); self.win.refresh_all()
         if not stopped and n:
-            self.win.go("Review")
+            self.win.go("Home")
 
     def on_failed(self, m):
         self.job = None
@@ -225,7 +236,7 @@ class ReviewPage(Page):
         super().__init__(win)
         self.model = PhotoModel(self.db)
         l = QVBoxLayout(self)
-        l.addWidget(heading("Review photos", "Only photos you include go into person albums. Flags are guesses and can be wrong, so you decide."))
+        l.addWidget(heading("Check your photos", "Photos with no problems are already included. Look at the others and press Include or Exclude. The app only guesses, so you decide."))
         top = QHBoxLayout()
         self.view = QComboBox(); self.view.addItems(self.VIEWS); self.view.setAccessibleName("Which photos to show")
         self.view.currentIndexChanged.connect(self.load)

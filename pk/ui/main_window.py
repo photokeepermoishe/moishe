@@ -8,13 +8,16 @@ from .. import export, review
 from .common import confirm, info
 from ..paths import resource
 from .pages_a import ImportPage, ReviewPage, PeoplePage, LibraryPage, VISIBLE
-from .pages_b import ExportPage, PrivacyPage, SettingsPage, HelpPage
+from .pages_b import ExportPage, PrivacyPage, SettingsPage, HelpPage, HomePage
 from .board_editor import BoardsPage
 
-NAMES = ["Import", "Review", "People", "Library", "Export", "Vision boards", "Settings", "Privacy", "Help"]
+NAMES = ["Home", "Import", "Review", "People", "Library", "Export", "Vision boards", "Settings", "Privacy", "Help"]
+LABELS = {"Home": "Home", "Import": "Add photos", "Review": "Check photos", "People": "People", "Library": "All photos", "Export": "Save photos",
+          "Vision boards": "Vision boards", "Settings": "Settings", "Privacy": "Privacy", "Help": "Help"}
 
 
-PAGE_COLORS = {"Import": "#16b2a0", "Review": "#ff9f1c", "People": "#7c5cff", "Library": "#2d9cdb", "Export": "#27ae60", "Vision boards": "#ff5d8f", "Settings": "#f0883e", "Privacy": "#5b6b7a", "Help": "#2fb67c"}
+ICON_CHAR = {"Import": "1", "Review": "2", "People": "3", "Export": "4", "Help": "?"}
+PAGE_COLORS = {"Home": "#0fa392", "Import": "#16b2a0", "Review": "#ff9f1c", "People": "#7c5cff", "Library": "#2d9cdb", "Export": "#27ae60", "Vision boards": "#ff5d8f", "Settings": "#f0883e", "Privacy": "#5b6b7a", "Help": "#2fb67c"}
 TEAL, DEEP, CORAL, AMBER = "#0fa392", "#0a3f5c", "#ff7060", "#ffc440"
 
 
@@ -86,6 +89,12 @@ def stylesheet(app=None):
     #chip[kind="pause"] {{ background: #fff0c9; color: #8a5a00; }}
     #chip[kind="ok"] {{ background: #dff5e6; color: #15703a; }}
     #chip[kind="stop"] {{ background: #ffe1dc; color: #a3321f; }}
+    #nextcard {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 #0fa392, stop:1 #0a3f5c); border-radius: 16px; padding: 10px; }}
+    #nexttitle {{ color: white; font-size: 24px; font-weight: 800; }}
+    #nextsub {{ color: #d4f4ef; font-size: 14px; }}
+    QPushButton#bigbtn {{ background: #ffc440; color: #3b2a00; border: none; border-radius: 12px; padding: 12px 28px; font-size: 16px; font-weight: 800; }}
+    QPushButton#bigbtn:hover {{ background: #ffd46b; }}
+    QPushButton#link {{ background: transparent; border: none; color: #0a6aa1; text-decoration: underline; padding: 4px; }}
     #settingtitle {{ font-size: 16px; font-weight: 700; color: #0a3f5c; }}
     #footer {{ color: #7a979f; font-size: 12px; padding: 18px 0 8px 0; }}
     QScrollArea {{ background: transparent; border: none; }}
@@ -103,13 +112,13 @@ def stylesheet(app=None):
     """
 
 
-def page_icon(name):
+def page_icon(name, label=None):
     """A small coloured rounded square with the section's letter, used in the sidebar."""
     pm = QPixmap(40, 40); pm.fill(Qt.transparent)
     p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
     p.setBrush(QColor(PAGE_COLORS[name])); p.setPen(Qt.NoPen); p.drawRoundedRect(2, 2, 36, 36, 10, 10)
     f = QFont("Segoe UI"); f.setBold(True); f.setPixelSize(22); p.setFont(f); p.setPen(QColor("white"))
-    p.drawText(pm.rect(), Qt.AlignCenter, name[0]); p.end()
+    p.drawText(pm.rect(), Qt.AlignCenter, ICON_CHAR.get(name, (label or name)[0])); p.end()
     ic = QIcon(pm)
     for mode in (QIcon.Selected, QIcon.Active):
         ic.addPixmap(pm, mode)
@@ -125,7 +134,7 @@ class MainWindow(QMainWindow):
         self.resize(1280, 820)
         self.check_engine()
         root = QWidget(); h = QHBoxLayout(root); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(0)
-        self.side = QListWidget(); self.side.setObjectName("sidebar"); self.side.setAccessibleName("Sections"); self.side.setIconSize(QSize(26, 26))
+        self.side = QListWidget(); self.side.setObjectName("sidebar"); self.side.setAccessibleName("Sections"); self.side.setIconSize(QSize(26, 26)); self.side.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         wrap = QWidget(); wrap.setObjectName("sidewrap"); wrap.setFixedWidth(220); wl = QVBoxLayout(wrap); wl.setContentsMargins(8, 14, 8, 10)
         brand = QWidget(); brand.setObjectName("brand"); bl = QHBoxLayout(brand); bl.setContentsMargins(8, 0, 8, 8)
         logo = QLabel(); logo.setPixmap(QPixmap(str(resource("assets/icon.png"))).scaled(44, 44, Qt.KeepAspectRatio, Qt.SmoothTransformation)); logo.setAccessibleName("Photo Keeper logo")
@@ -134,18 +143,16 @@ class MainWindow(QMainWindow):
         names.addWidget(n1); names.addWidget(n2); bl.addWidget(logo); bl.addLayout(names); bl.addStretch()
         wl.addWidget(brand); wl.addWidget(self.side, 1)
         self.stack = QStackedWidget()
-        self.pages = {"Import": ImportPage(self), "Review": ReviewPage(self), "People": PeoplePage(self), "Library": LibraryPage(self),
+        self.pages = {"Home": HomePage(self), "Import": ImportPage(self), "Review": ReviewPage(self), "People": PeoplePage(self), "Library": LibraryPage(self),
                       "Export": ExportPage(self), "Vision boards": BoardsPage(self), "Settings": SettingsPage(self), "Privacy": PrivacyPage(self), "Help": HelpPage(self)}
         for n in NAMES:
-            it = QListWidgetItem(page_icon(n), n); self.side.addItem(it); self.stack.addWidget(self.wrap_page(n, self.pages[n]))
+            it = QListWidgetItem(page_icon(n, LABELS[n]), LABELS[n]); self.side.addItem(it); self.stack.addWidget(self.wrap_page(n, self.pages[n]))
         self.dirty = set(NAMES)
         self.side.currentRowChanged.connect(self.on_page)
         h.addWidget(wrap); h.addWidget(self.stack, 1)
         self.setCentralWidget(root)
         self.statusBar().showMessage("Ready. Everything stays on this computer.")
-        last = self.db.get("last_page", "Import")
-        if not self.db.get("seen_help"):
-            last = "Help"; self.db.set("seen_help", "1")
+        last = "Home"
         self.side.setCurrentRow(NAMES.index(last) if last in NAMES else 0)
         self.update_badges()
         if self.db.get("auto_update", "1") == "1" and not os.environ.get("PHOTOKEEPER_SMOKE") and getattr(sys, "frozen", False):
@@ -290,8 +297,8 @@ class MainWindow(QMainWindow):
     def update_badges(self):
         n = self.db.one(f"SELECT COUNT(*) c FROM photos p WHERE {VISIBLE} AND p.decision IS NULL AND p.id IN (SELECT photo_id FROM flags)")["c"]
         u = self.db.one(f"SELECT COUNT(*) c FROM faces f JOIN photos p ON p.id=f.photo_id WHERE f.state='uncertain' AND p.decision='include' AND {VISIBLE}")["c"]
-        self.side.item(NAMES.index("Review")).setText("Review" + (f"  ({n})" if n else ""))
-        self.side.item(NAMES.index("People")).setText("People" + (f"  ({u} to check)" if u else ""))
+        self.side.item(NAMES.index("Review")).setText(LABELS["Review"] + (f"  ({n})" if n else ""))
+        self.side.item(NAMES.index("People")).setText(LABELS["People"] + (f"  ({u} to check)" if u else ""))
 
     def make_board(self, ids):
         self.go("Vision boards")

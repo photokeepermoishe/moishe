@@ -81,7 +81,21 @@ class InsightEngine:
         self.app = FaceAnalysis(name=model_dir, allowed_modules=["detection", "recognition"], providers=prov)
         self.app.prepare(ctx_id=0 if len(prov) > 1 else -1, det_thresh=det_thresh, det_size=det_size)
         self.providers = prov
+        self.det_size, self.det_thresh = det_size, det_thresh
         self.lock = threading.Lock()
+
+    QUALITY = {"fast": ((640, 640), 1280), "balanced": ((960, 960), 1600), "best": ((1280, 1280), 2400)}
+    load_side = 1600
+
+    def set_quality(self, level):
+        """Scan detail: bigger detection size finds smaller faces but is slower. Returns True if the setting changed."""
+        det, side = self.QUALITY.get(level, self.QUALITY["balanced"])
+        if det == self.det_size:
+            return False
+        with self.lock:
+            self.app.prepare(ctx_id=0 if len(self.providers) > 1 else -1, det_thresh=self.det_thresh, det_size=det)
+        self.det_size, self.load_side = det, side
+        return True
 
     def detect(self, bgr):
         with self.lock:
