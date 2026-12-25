@@ -246,14 +246,21 @@ class MainWindow(QMainWindow):
                 if "cancelled" not in err:
                     info(win, "Update failed", f"The download did not finish.\n\n{err}\n\nCheck your internet connection and try again from Settings.")
                 return
+            updater.log(f"download finished: {path}")
             try:
-                updater.run_installer(path)
+                proc = updater.run_installer(path)
+                import time as _t
+                _t.sleep(1.0)
+                if proc.poll() not in (None, 0):
+                    raise OSError(f"the launcher stopped with code {proc.poll()}")
             except Exception as ex:
+                updater.log(f"installer could not start: {ex}")
                 import webbrowser
                 webbrowser.open(os.path.dirname(path))
                 info(win, "Windows would not start the installer", f"The update was downloaded, but Windows did not allow it to start ({ex}).\n\nA folder with PhotoKeeper-Setup.exe just opened. Double-click it yourself. If Windows says it is protected, that is Smart App Control or SmartScreen.")
                 return
             win.statusBar().showMessage("Installing the update... Photo Keeper will reopen.")
+            info(win, "Installing the update", "The installer is starting. Photo Keeper will close now and open again by itself in about a minute. Please wait.")
             def leave():
                 """Exit completely so the installer can replace our files (quit() alone can wait on background threads)."""
                 try:

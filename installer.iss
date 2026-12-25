@@ -38,7 +38,7 @@ procedure StopRunningApp;
 var rc: Integer;
 begin
   { Photo Keeper cannot be replaced while it runs, so close every copy (also hidden ones) before copying files. }
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM PhotoKeeper.exe', '', SW_HIDE, ewWaitUntilTerminated, rc);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM PhotoKeeper.exe', '', SW_HIDE, ewWaitUntilTerminated, rc);
   Sleep(1500);
 end;
 

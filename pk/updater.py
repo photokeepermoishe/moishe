@@ -58,7 +58,26 @@ def download(url, progress=None, opener=urllib.request.urlopen, expected=0, trie
     raise IOError(f"{last} Tried {tries} times.")
 
 
+def log(msg):
+    """Append a line to update.log in the app data folder, so a failed update can be diagnosed."""
+    try:
+        import time
+        from .paths import data_dir
+        with open(data_dir() / "update.log", "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
+    except Exception:
+        pass
+
+
 def run_installer(path):
-    """Start the installer (it closes this app, upgrades in place and restarts it). Caller must quit right after."""
-    flags = 0x00000008 | 0x00000200 if os.name == "nt" else 0  # DETACHED_PROCESS | NEW_PROCESS_GROUP
-    subprocess.Popen([path, "/SILENT", "/CLOSEAPPLICATIONS", "/UPDATED=1"], creationflags=flags, close_fds=True)
+    """Start the installer so it is NOT a child of this app (the installer closes Photo Keeper, and must survive that).
+    Returns the process; raises OSError if Windows refuses to start it."""
+    if os.name == "nt":
+        # 'start' via cmd makes the installer's parent a short-lived cmd.exe instead of us.
+        flags = 0x00000008 | 0x00000200 | 0x08000000  # DETACHED_PROCESS | NEW_PROCESS_GROUP | NO_WINDOW
+        cmd = f'start "" "{path}" /SILENT /CLOSEAPPLICATIONS /UPDATED=1'
+        p = subprocess.Popen(["cmd.exe", "/c", cmd], creationflags=flags, close_fds=True)
+    else:
+        p = subprocess.Popen([path, "/SILENT", "/CLOSEAPPLICATIONS", "/UPDATED=1"], close_fds=True)
+    log(f"installer launched from {path} (launcher pid {p.pid})")
+    return p
