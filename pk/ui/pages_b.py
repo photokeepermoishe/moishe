@@ -366,11 +366,12 @@ class HomePage(Page):
         groups = db.one("SELECT COUNT(*) c FROM people")["c"]
         unnamed = db.one("SELECT COUNT(*) c FROM people WHERE name IS NULL OR name=''")["c"]
         named = groups - unnamed
+        unsure = db.one("SELECT COUNT(*) c FROM faces f JOIN people pe ON pe.id=f.person_id JOIN photos p ON p.id=f.photo_id WHERE f.state='uncertain' AND pe.name!='' AND p.decision='include'")["c"]
         busy = bool(win.pages["Import"].job)
         steps = [
             (f"{done:,} photos added and analysed." if done else "No photos yet.", done > 0 and done >= total and not busy, "Add photos", "Import"),
             ((f"{look} photos need a look." if look else "Nothing to check. All good.") if done else "Waiting for step 1.", done > 0 and look == 0, "Check photos", "Review"),
-            ((f"{groups} people found, {unnamed} without a name yet." if groups else "No people found yet.") if done else "Waiting for step 1.", groups > 0 and unnamed == 0, "Name people", "People"),
+            ((f"{groups} people found, {unnamed} without a name yet." if groups else "No people found yet.") if done else "Waiting for step 1.", groups > 0 and unnamed == 0 and unsure == 0, "Name people", "People"),
             (f"{incl:,} photos ready to save." if incl else "Waiting for the steps before.", False, "Save", "Export")]
         nxt = next((i for i, st in enumerate(steps) if not st[1]), None)
         for i, ((text, ok, label, page), (badge, st, go, col)) in enumerate(zip(steps, self.rows)):
@@ -392,12 +393,16 @@ class HomePage(Page):
         elif look:
             self.next_t.setText(f"{look} photos need a quick look"); self.next_s.setText("Press Include or Exclude for each. Photos without problems were already included for you."); self.next_b.setText("Check photos")
             self.action = lambda: win.go("Review")
-        elif unnamed:
+        elif unnamed or unsure:
             self.next_t.setText("Name the people"); self.next_s.setText(f"{unnamed} groups have no name yet. Type a name for each. Use Not this person if a face is in the wrong group."); self.next_b.setText("Name people")
-            self.action = lambda: win.go("People")
+            self.action = self.name_people
         else:
             self.next_t.setText("Ready to save"); self.next_s.setText("Make folders for every person. By default your original photos are not touched and copies are made."); self.next_b.setText("Save and organize")
             self.action = lambda: win.go("Export")
+
+    def name_people(self):
+        from .quick import NamePeopleDialog
+        NamePeopleDialog(self.win).exec()
 
     def choose_and_scan(self):
         imp = self.win.pages["Import"]; before = self.db.one("SELECT COUNT(*) c FROM roots")["c"]

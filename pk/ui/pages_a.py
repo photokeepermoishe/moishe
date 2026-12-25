@@ -377,7 +377,9 @@ class PeoplePage(Page):
         self.model = FaceModel(self.db)
         self.cur = None
         l = QVBoxLayout(self)
-        l.addWidget(heading("People", "Name each group and fix mistakes. Matching is a guess, so uncertain faces wait here for you instead of being sorted silently."))
+        l.addWidget(heading("People", "The app already grouped the faces. Use Quick naming to say who is who. Use the lists below only to fix mistakes."))
+        quick = btn("Quick naming: answer simple questions (recommended)", self.quick, True)
+        l.addWidget(quick, 0, Qt.AlignLeft)
         sp = QSplitter()
         left = QWidget(); ll = QVBoxLayout(left); ll.setContentsMargins(0, 0, 0, 0)
         self.lst = QListWidget(); self.lst.setIconSize(QSize(48, 48)); self.lst.setAccessibleName("People"); self.lst.setObjectName("peoplelist"); self.lst.setMinimumWidth(230); self.lst.setSpacing(2)
@@ -413,6 +415,10 @@ class PeoplePage(Page):
         l.addWidget(sp, 1)
         self.empty = empty_state("")
         l.addWidget(self.empty)
+
+    def quick(self):
+        from .quick import NamePeopleDialog
+        NamePeopleDialog(self.win).exec()
 
     def label(self, r):
         return r["name"] or f"Unnamed person {r['id']}"

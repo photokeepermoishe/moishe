@@ -85,3 +85,21 @@ def test_full_workflow(qapp, db, library, tmp_path, monkeypatch):
     w.go("Privacy"); pump(qapp)
     w.close()
     import shutil; shutil.copytree(tmp_path, "/tmp/uishots", dirs_exist_ok=True) if os.path.isdir("/tmp") else None
+
+
+def test_quick_naming(qapp, db, library, monkeypatch):
+    from pk.ui.main_window import MainWindow, apply_theme
+    from pk.ui.quick import NamePeopleDialog
+    from pk import scan, review, people
+    apply_theme(qapp)
+    s = scan.Scanner(db, FakeEngine()); db.q("INSERT INTO roots(path) VALUES(?)", (library,)); db.commit(); s.run([library]); review.recompute(db); review.approve_unflagged(db); people.assign_pending(db)
+    w = MainWindow(db, FakeEngine()); w.show()
+    d = NamePeopleDialog(w)
+    assert d.queue, "there should be groups waiting for a name"
+    first = d.queue[0]
+    d.name.setText("Alice"); d.save_name()
+    assert db.one("SELECT name FROM people WHERE id=?", (first,))["name"] == "Alice"
+    if d.stack.currentIndex() == 0:  # a second group: giving it the same name joins them
+        d.name.setText("alice"); n = len(d.queue); d.save_name()
+        assert db.one("SELECT COUNT(*) c FROM people WHERE lower(name)='alice'")["c"] == 1
+    d.finish(); assert d.stack.currentIndex() == 2
