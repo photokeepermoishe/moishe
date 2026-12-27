@@ -240,3 +240,20 @@ def test_rescan_keeps_names(db, library):
     scan.Scanner(db, FakeEngine()).run([library]); review.recompute(db); people.assign_pending(db)
     assert db.one("SELECT COUNT(*) c FROM faces f JOIN people p ON p.id=f.person_id WHERE p.name='Anna'")["c"] > 0
     assert db.one("SELECT COUNT(*) c FROM people")["c"] == before
+
+
+def test_auto_sort_faces_only(db, library, tmp_path):
+    from conftest import FakeEngine
+    from pk import scan, review, export
+    db.q("INSERT INTO roots(path) VALUES(?)", (library,)); db.commit()
+    scan.Scanner(db, FakeEngine()).run([library]); review.recompute(db)
+    mine = db.one("SELECT id FROM photos WHERE decision IS NULL AND error IS NULL AND id IN (SELECT photo_id FROM faces) LIMIT 1")["id"]
+    db.q("UPDATE photos SET decision='exclude' WHERE id=?", (mine,)); db.commit()  # the user's own choice must survive
+    r = review.auto_sort(db)
+    assert r["included"] > 0 and r["other"] > 0
+    assert db.one("SELECT decision d FROM photos WHERE id=?", (mine,))["d"] == "exclude"
+    assert db.one("SELECT COUNT(*) c FROM photos WHERE decision='other' AND id IN (SELECT photo_id FROM faces)")["c"] == 0
+    assert db.one("SELECT COUNT(*) c FROM photos WHERE decision='include' AND id NOT IN (SELECT photo_id FROM faces)")["c"] == 0
+    assert review.auto_sort(db) == dict(included=0, copies=0, other=0)  # nothing left undecided, so running again changes nothing
+    plan = export.build_plan(db, str(tmp_path / "out"), "copy", None, False, False, True)
+    assert plan["folders"].get("Other pictures", 0) == db.one("SELECT COUNT(*) c FROM photos WHERE decision='other'")["c"]

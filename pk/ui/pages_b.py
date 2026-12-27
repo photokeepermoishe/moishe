@@ -25,11 +25,12 @@ class ExportPage(Page):
         self.copy_r.toggled.connect(self.invalidate)
         self.inc_p = QCheckBox("People albums"); self.inc_p.setChecked(True)
         self.inc_c = QCheckBox("Collections"); self.inc_c.setChecked(True)
-        for c in (self.inc_p, self.inc_c):
+        self.inc_o = QCheckBox("Other pictures (no faces)"); self.inc_o.setChecked(True)
+        for c in (self.inc_p, self.inc_c, self.inc_o):
             c.toggled.connect(self.invalidate)
         for w in (self.copy_r, self.move_r):
             l.addWidget(w)
-        r = QHBoxLayout(); r.addWidget(self.inc_p); r.addWidget(self.inc_c); r.addStretch(); l.addLayout(r)
+        r = QHBoxLayout(); r.addWidget(self.inc_p); r.addWidget(self.inc_c); r.addWidget(self.inc_o); r.addStretch(); l.addLayout(r)
         d = QHBoxLayout()
         self.dest = QLineEdit(); self.dest.setPlaceholderText("Where to save"); self.dest.setAccessibleName("Destination folder"); self.dest.textChanged.connect(self.invalidate)
         d.addWidget(self.dest, 1); d.addWidget(btn("Choose...", self.choose)); d.addWidget(btn("Preview folders", self.preview, True)); l.addLayout(d)
@@ -80,7 +81,7 @@ class ExportPage(Page):
         nd = os.path.normcase(os.path.abspath(dest))
         if self.mode() == "copy" and any(nd.startswith(os.path.normcase(os.path.abspath(r))) for r in roots):
             error(self, "Choose another place", "The copy would land inside your photo folders and be scanned as duplicates. Pick a folder outside them."); return
-        self.plan = export.build_plan(self.db, dest, self.mode(), self.primary(), self.inc_p.isChecked(), self.inc_c.isChecked())
+        self.plan = export.build_plan(self.db, dest, self.mode(), self.primary(), self.inc_p.isChecked(), self.inc_c.isChecked(), self.inc_o.isChecked())
         p = self.plan
         self.tree.clear()
         for d, n in sorted(p["folders"].items()):
@@ -108,7 +109,7 @@ class ExportPage(Page):
         self.shared.setRowCount(0)
         if self.mode() != "move" or not self.plan["shared"]:
             self.shared.hide(); return
-        full = export.build_plan(self.db, self.dest.text().strip(), "copy", None, self.inc_p.isChecked(), self.inc_c.isChecked())
+        full = export.build_plan(self.db, self.dest.text().strip(), "copy", None, self.inc_p.isChecked(), self.inc_c.isChecked(), self.inc_o.isChecked())
         self.shared.show()
         for pid in self.plan["shared"]:
             opts = [os.path.dirname(o["rel"]) for o in full["ops"] if o["photo_id"] == pid]
@@ -262,8 +263,9 @@ class SettingsPage(Page):
     def __init__(self, win):
         super().__init__(win)
         l = QVBoxLayout(self)
-        l.addWidget(heading("Settings", "Simple choices. They apply right away and are saved. Your photos are never changed here."))
+        l.addWidget(heading("Settings", "You normally do not need to change anything here. Your photos are never changed."))
         self.combos = {}
+        self.adv = QWidget(); al = QVBoxLayout(self.adv); al.setContentsMargins(0, 0, 0, 0)
         for key, title, hint, opts, default in (
                 ("scan_quality", "Scan detail", "Used the next time you scan. Best looks harder for faces in big group photos. Photos already scanned keep their result; to redo them, press Re-scan below.", self.DETAIL, "balanced"),
                 ("small_face_pct", "Smallest face to count", "A face narrower than this share of the photo is flagged \"Small face\". Group photos with people far away need Relaxed.", self.SMALL, "1.5"),
@@ -277,7 +279,10 @@ class SettingsPage(Page):
             cur = self.db.get(key, default)
             c.setCurrentIndex(max(0, [v for _, v in opts].index(cur) if cur in [v for _, v in opts] else 1))
             c.currentIndexChanged.connect(lambda _i, k=key, cb=c: self.changed(k, cb.currentData()))
-            bl.addWidget(t); bl.addWidget(h); bl.addWidget(c); l.addWidget(box); self.combos[key] = c
+            bl.addWidget(t); bl.addWidget(h); bl.addWidget(c); al.addWidget(box); self.combos[key] = c
+        self.adv.hide()
+        tog = QPushButton("Show advanced options (most people never need these)"); tog.setObjectName("link"); tog.setCheckable(True)
+        tog.toggled.connect(lambda v: (self.adv.setVisible(v), tog.setText("Hide advanced options" if v else "Show advanced options (most people never need these)")))
         box = QFrame(); box.setObjectName("statuscard"); bl = QVBoxLayout(box)
         t = QLabel("Updates"); t.setObjectName("settingtitle"); bl.addWidget(t)
         self.auto = QCheckBox("Check for a new version when the app starts (contacts github.com only; sends nothing about you or your photos)")
@@ -286,6 +291,7 @@ class SettingsPage(Page):
         r = QHBoxLayout(); r.addWidget(btn("Check for updates now", lambda: self.win.check_updates(True))); r.addWidget(QLabel(f"You have version {VERSION}")); r.addStretch()
         bl.addWidget(self.auto); bl.addLayout(r); l.addWidget(box)
         self.note = QLabel(""); self.note.setObjectName("muted"); l.addWidget(self.note)
+        l.addWidget(tog, 0, Qt.AlignLeft); l.addWidget(self.adv)
         l.addWidget(btn("Re-scan all photos with the current detail", self.rescan), 0, Qt.AlignLeft)
         l.addStretch()
 
@@ -310,15 +316,14 @@ class SettingsPage(Page):
 class HelpPage(Page):
     STEPS = [("1", "#16b2a0", "Add your photos", "Open Add photos, press Add folder and pick a folder of photos. Start with a small one, about 50 to 100 photos."),
              ("2", "#2d9cdb", "Scan", "Press Scan. Watch the numbers and the progress bar. You can pause, stop, or use other screens meanwhile."),
-             ("3", "#ff9f1c", "Review", "Open Check photos. Look at flagged photos (blurry, duplicates, no face...). Press Include or Exclude for each. Keys: I = include, X = exclude."),
-             ("4", "#7c5cff", "Name people", "Open People. Each group is one person. Type a name. Use \"Yes, this person\" or \"Not this person\" to fix mistakes. The app learns from this."),
-             ("5", "#27ae60", "Export", "Open Save photos. Pick a folder, press Preview folders, then Start export. By default your originals stay untouched and copies are made."),
-             ("6", "#ff5d8f", "Make a vision board", "Open All photos, select photos, press Make a vision board. Drag, resize and add text, then export as an image or PDF.")]
+             ("3", "#7c5cff", "Say who is who", "Open People and press Quick naming. The app already grouped the faces. Type a name for each person and answer only the yes/no questions about faces it is not sure of. Pictures without faces are set aside in Other pictures."),
+             ("4", "#27ae60", "Save", "Open Save photos. Pick a folder, press Preview folders, then Start export. By default your originals stay untouched and copies are made."),
+             ("5", "#ff5d8f", "Make a vision board", "Open All photos, select photos, press Make a vision board. Drag, resize and add text, then export as an image or PDF.")]
 
     def __init__(self, win):
         super().__init__(win)
         l = QVBoxLayout(self)
-        l.addWidget(heading("Start here", "Six easy steps. Everything stays on this computer."))
+        l.addWidget(heading("Start here", "Easy steps. Everything stays on this computer."))
         for n, col, title, text in self.STEPS:
             row = QFrame(); row.setObjectName("statuscard"); rl = QHBoxLayout(row)
             badge = QLabel(n); badge.setFixedSize(44, 44); badge.setAlignment(Qt.AlignCenter)
@@ -336,7 +341,7 @@ class HomePage(Page):
     def __init__(self, win):
         super().__init__(win)
         l = QVBoxLayout(self)
-        l.addWidget(heading("Welcome", "Four easy steps. Everything stays on this computer."))
+        l.addWidget(heading("Welcome", "Three easy steps. Everything stays on this computer."))
         self.next = QFrame(); self.next.setObjectName("nextcard"); nl = QVBoxLayout(self.next)
         self.next_t = QLabel(); self.next_t.setObjectName("nexttitle"); self.next_t.setWordWrap(True)
         self.next_s = QLabel(); self.next_s.setWordWrap(True); self.next_s.setObjectName("nextsub")
@@ -345,16 +350,16 @@ class HomePage(Page):
         l.addWidget(self.next)
         self.rows = []; self.go_page = {}; self.action = lambda: None
         self.next_b.clicked.connect(lambda: self.action())
-        for i, (num, col, title) in enumerate((("1", "#16b2a0", "Add your photos"), ("2", "#ff9f1c", "Check your photos"), ("3", "#7c5cff", "Name the people"), ("4", "#27ae60", "Save and organize"))):
+        for i, (num, col, title) in enumerate((("1", "#16b2a0", "Add your photos"), ("2", "#7c5cff", "Say who is who"), ("3", "#27ae60", "Save and organize"))):
             row = QFrame(); row.setObjectName("statuscard"); rl = QHBoxLayout(row)
             badge = QLabel(num); badge.setFixedSize(40, 40); badge.setAlignment(Qt.AlignCenter)
             tl = QVBoxLayout(); t = QLabel(title); t.setObjectName("settingtitle"); st = QLabel(); st.setObjectName("muted"); st.setWordWrap(True)
             tl.addWidget(t); tl.addWidget(st)
             go = QPushButton("Open"); go.setMinimumWidth(110)
-            rl.addWidget(badge); rl.addLayout(tl, 1); rl.addWidget(go)
             go.clicked.connect(lambda _=False, k=i: self.win.go(self.go_page[k]))
+            rl.addWidget(badge); rl.addLayout(tl, 1); rl.addWidget(go)
             l.addWidget(row); self.rows.append((badge, st, go, col))
-        more = QLabel("Also: <b>All photos</b> to search and browse, <b>Vision boards</b> to make collages, <b>Help</b> if you get stuck.")
+        more = QLabel("Pictures without faces wait in <b>Other pictures</b> for the next stage (objects and places). Also: <b>All photos</b>, <b>Vision boards</b>, <b>Help</b>.")
         more.setObjectName("muted"); more.setWordWrap(True); l.addWidget(more)
         l.addStretch()
 
@@ -362,18 +367,16 @@ class HomePage(Page):
         db, win = self.db, self.win
         total = db.one("SELECT COUNT(*) c FROM photos WHERE missing=0 AND hidden=0")["c"]
         done = db.one("SELECT COUNT(*) c FROM photos WHERE missing=0 AND hidden=0 AND stage>=2")["c"]
-        look = db.one("SELECT COUNT(*) c FROM photos p WHERE p.missing=0 AND p.hidden=0 AND p.stage>=2 AND p.error IS NULL AND p.decision IS NULL AND p.id IN (SELECT photo_id FROM flags)")["c"]
-        incl = db.one("SELECT COUNT(*) c FROM photos WHERE decision='include' AND missing=0 AND hidden=0")["c"]
+        with_faces = db.one("SELECT COUNT(*) c FROM photos WHERE decision='include' AND missing=0 AND hidden=0")["c"]
+        other = db.one("SELECT COUNT(*) c FROM photos WHERE decision='other' AND missing=0 AND hidden=0")["c"]
         groups = db.one("SELECT COUNT(*) c FROM people")["c"]
         unnamed = db.one("SELECT COUNT(*) c FROM people WHERE name IS NULL OR name=''")["c"]
-        named = groups - unnamed
         unsure = db.one("SELECT COUNT(*) c FROM faces f JOIN people pe ON pe.id=f.person_id JOIN photos p ON p.id=f.photo_id WHERE f.state='uncertain' AND pe.name!='' AND p.decision='include'")["c"]
         busy = bool(win.pages["Import"].job)
         steps = [
-            (f"{done:,} photos added and analysed." if done else "No photos yet.", done > 0 and done >= total and not busy, "Add photos", "Import"),
-            ((f"{look} photos need a look." if look else "Nothing to check. All good.") if done else "Waiting for step 1.", done > 0 and look == 0, "Check photos", "Review"),
-            ((f"{groups} people found, {unnamed} without a name yet." if groups else "No people found yet.") if done else "Waiting for step 1.", groups > 0 and unnamed == 0 and unsure == 0, "Name people", "People"),
-            (f"{incl:,} photos ready to save." if incl else "Waiting for the steps before.", False, "Save", "Export")]
+            ((f"{done:,} photos added. {with_faces:,} have faces. {other:,} without faces were set aside in Other pictures." if done else "No photos yet."), done > 0 and done >= total and not busy, "Add photos", "Import"),
+            ((f"{groups} people found, {unnamed} without a name yet." + (f" {unsure} quick yes/no questions are waiting." if unsure else "") if groups else "No people found yet.") if done else "Waiting for step 1.", groups > 0 and unnamed == 0 and unsure == 0, "Say who is who", "People"),
+            (f"{with_faces:,} photos ready to save." if with_faces else "Waiting for the steps before.", False, "Save", "Export")]
         nxt = next((i for i, st in enumerate(steps) if not st[1]), None)
         for i, ((text, ok, label, page), (badge, st, go, col)) in enumerate(zip(steps, self.rows)):
             st.setText(text)
@@ -391,11 +394,10 @@ class HomePage(Page):
         elif done < total:
             self.next_t.setText("Finish scanning"); self.next_s.setText(f"{total - done:,} photos are still waiting to be analysed."); self.next_b.setText("Continue scanning")
             self.action = self.scan_now
-        elif look:
-            self.next_t.setText(f"{look} photos need a quick look"); self.next_s.setText("Press Include or Exclude for each. Photos without problems were already included for you."); self.next_b.setText("Check photos")
-            self.action = lambda: win.go("Review")
         elif unnamed or unsure:
-            self.next_t.setText("Name the people"); self.next_s.setText(f"{unnamed} groups have no name yet. Type a name for each. Use Not this person if a face is in the wrong group."); self.next_b.setText("Name people")
+            self.next_t.setText("Say who is who")
+            self.next_s.setText("The app already grouped the faces by itself. It only needs you for the ones it is not sure about: " + (f"{unnamed} people need a name" if unnamed else "") + (" and " if unnamed and unsure else "") + (f"{unsure} yes/no questions" if unsure else "") + ".")
+            self.next_b.setText("Start")
             self.action = self.name_people
         else:
             self.next_t.setText("Ready to save"); self.next_s.setText("Make folders for every person. By default your original photos are not touched and copies are made."); self.next_b.setText("Save and organize")

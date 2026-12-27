@@ -198,10 +198,9 @@ class ImportPage(Page):
         self.msg.setText(("Stopped. Progress is saved. Press Scan to continue." if stopped else f"Scan finished: {n} new or changed photos analysed.") if n or stopped else "Scan finished. Nothing new to analyse.")
         self.win.statusBar().showMessage("Scan finished" if not stopped else "Scan stopped", 5000)
         if not stopped:
-            k = review.approve_unflagged(self.db)  # photos with no problems are included automatically; you can still exclude any of them
+            r = review.auto_sort(self.db)  # faces-only: photos with faces go to People, the rest are set aside
             people.assign_pending(self.db)
-            if k:
-                self.msg.setText(self.msg.text().replace(" Opening Review next.", "") + f" {k} photos without problems were included automatically.")
+            self.msg.setText(self.msg.text() + f" {r['included']} photos with faces were sorted into people; {r['other']} without faces were set aside in Other pictures.")
         self.refresh(); self.win.refresh_all()
         if not stopped and n:
             self.win.go("Home")
@@ -230,13 +229,13 @@ class ImportPage(Page):
 
 
 class ReviewPage(Page):
-    VIEWS = ["Needs review", "Duplicates and similar shots", "Included", "Excluded", "All photos"]
+    VIEWS = ["Set aside (no faces)", "Copies and similar shots", "Included", "Excluded", "All photos"]
 
     def __init__(self, win):
         super().__init__(win)
         self.model = PhotoModel(self.db)
         l = QVBoxLayout(self)
-        l.addWidget(heading("Check your photos", "Photos with no problems are already included. Look at the others and press Include or Exclude. The app only guesses, so you decide."))
+        l.addWidget(heading("Other pictures", "Pictures without faces are set aside here, ready for the next stage (objects and places). You do not need to do anything here. If a face was missed, select the photo and press Include."))
         top = QHBoxLayout()
         self.view = QComboBox(); self.view.addItems(self.VIEWS); self.view.setAccessibleName("Which photos to show")
         self.view.currentIndexChanged.connect(self.load)
@@ -279,9 +278,9 @@ class ReviewPage(Page):
         v = self.view.currentText()
         base = f"SELECT p.id FROM photos p WHERE {VISIBLE}"
         order = " ORDER BY p.path"; args = []
-        if v == "Needs review":
-            base += " AND p.decision IS NULL AND p.id IN (SELECT photo_id FROM flags)"
-        elif v.startswith("Duplicates"):
+        if v.startswith("Set aside"):
+            base += " AND p.decision='other'"
+        elif v.startswith("Copies"):
             base = f"SELECT p.id FROM photos p JOIN dupgroups d ON d.photo_id=p.id WHERE {VISIBLE}"; order = " ORDER BY d.grp, d.keeper DESC"
         elif v == "Ready to approve":
             base += " AND p.decision IS NULL AND p.id NOT IN (SELECT photo_id FROM flags)"
@@ -466,7 +465,7 @@ class PeoplePage(Page):
         self.lst.blockSignals(False)
         self.empty.setVisible(self.lst.count() == 0)
         has_model = bool(self.win.engine)
-        self.empty.setText("" if self.lst.count() else ("Include some photos in Review and faces will be grouped here." if has_model else "Face models are missing, so faces cannot be grouped. See the README (tools\\fetch_models.py)."))
+        self.empty.setText("" if self.lst.count() else ("Add photos and faces will be grouped here automatically." if has_model else "Face models are missing, so faces cannot be grouped. See the README (tools\\fetch_models.py)."))
         target = keep
         for i in range(self.lst.count()):
             if self.lst.item(i).data(Qt.UserRole) == target:
@@ -577,7 +576,7 @@ class LibraryPage(Page):
         self.person = QComboBox(); self.date = QComboBox(); self.folder = QComboBox(); self.status = QComboBox()
         for c, n in ((self.person, "Person"), (self.date, "Month"), (self.folder, "Folder or collection"), (self.status, "Status")):
             c.setAccessibleName(n); c.currentIndexChanged.connect(self.load)
-        self.status.addItems(["Any status", "Included", "Excluded", "Needs review", "In duplicate groups"])
+        self.status.addItems(["Any status", "With faces", "Set aside (no faces)", "Excluded", "In duplicate groups"])
         for w in (self.q, self.person, self.date, self.folder, self.status):
             f.addWidget(w, 2 if w is self.q else 1)
         l.addLayout(f)
@@ -652,10 +651,9 @@ class LibraryPage(Page):
         elif fd and fd[0] == "col":
             w.append("p.id IN (SELECT photo_id FROM collection_photos WHERE collection_id=?)"); a.append(fd[1])
         s = self.status.currentText()
-        if s == "Included": w.append("p.decision='include'")
+        if s == "With faces": w.append("p.decision='include'")
+        elif s.startswith("Set aside"): w.append("p.decision='other'")
         elif s == "Excluded": w.append("p.decision='exclude'")
-        elif s == "Needs review": w.append("p.decision IS NULL AND p.id IN (SELECT photo_id FROM flags)")
-        elif s == "Ready to approve": w.append("p.decision IS NULL AND p.id NOT IN (SELECT photo_id FROM flags)")
         elif s == "In duplicate groups": w.append("p.id IN (SELECT photo_id FROM dupgroups)")
         return " AND ".join(w), a
 

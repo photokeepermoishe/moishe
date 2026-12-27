@@ -12,11 +12,11 @@ from .pages_b import ExportPage, PrivacyPage, SettingsPage, HelpPage, HomePage
 from .board_editor import BoardsPage
 
 NAMES = ["Home", "Import", "Review", "People", "Library", "Export", "Vision boards", "Settings", "Privacy", "Help"]
-LABELS = {"Home": "Home", "Import": "Add photos", "Review": "Check photos", "People": "People", "Library": "All photos", "Export": "Save photos",
+LABELS = {"Home": "Home", "Import": "Add photos", "Review": "Other pictures", "People": "People", "Library": "All photos", "Export": "Save photos",
           "Vision boards": "Vision boards", "Settings": "Settings", "Privacy": "Privacy", "Help": "Help"}
 
 
-ICON_CHAR = {"Import": "1", "Review": "2", "People": "3", "Export": "4", "Help": "?"}
+ICON_CHAR = {"Import": "1", "People": "2", "Export": "3", "Review": "O", "Help": "?"}
 PAGE_COLORS = {"Home": "#0fa392", "Import": "#16b2a0", "Review": "#ff9f1c", "People": "#7c5cff", "Library": "#2d9cdb", "Export": "#27ae60", "Vision boards": "#ff5d8f", "Settings": "#f0883e", "Privacy": "#5b6b7a", "Help": "#2fb67c"}
 TEAL, DEEP, CORAL, AMBER = "#0fa392", "#0a3f5c", "#ff7060", "#ffc440"
 
@@ -157,6 +157,7 @@ class MainWindow(QMainWindow):
         self.update_badges()
         if self.db.get("auto_update", "1") == "1" and not os.environ.get("PHOTOKEEPER_SMOKE") and getattr(sys, "frozen", False):
             QTimer.singleShot(4000, self.check_updates)
+        review.auto_sort(self.db)  # older catalogs: sort anything still undecided
         ids = export.recover_interrupted(self.db)
         if ids:
             QApplication.instance().processEvents()
@@ -302,9 +303,9 @@ class MainWindow(QMainWindow):
         self.update_badges()
 
     def update_badges(self):
-        n = self.db.one(f"SELECT COUNT(*) c FROM photos p WHERE {VISIBLE} AND p.decision IS NULL AND p.id IN (SELECT photo_id FROM flags)")["c"]
+        n = 0
         u = self.db.one(f"SELECT COUNT(*) c FROM faces f JOIN photos p ON p.id=f.photo_id WHERE f.state='uncertain' AND p.decision='include' AND {VISIBLE}")["c"]
-        self.side.item(NAMES.index("Review")).setText(LABELS["Review"] + (f"  ({n})" if n else ""))
+        self.side.item(NAMES.index("Review")).setText(LABELS["Review"])
         self.side.item(NAMES.index("People")).setText(LABELS["People"] + (f"  ({u} to check)" if u else ""))
 
     def make_board(self, ids):

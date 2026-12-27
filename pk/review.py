@@ -166,3 +166,21 @@ def trash(db, photo_ids, to_trash=None):
     db.commit()
     recompute(db)
     return done
+
+
+def auto_sort(db):
+    """Faces-only sorting, no questions asked. Photos nobody has decided on yet:
+       - at least one face  -> included (the People step will ask only about faces it is unsure of)
+       - an exact copy of another photo -> excluded (the original stays)
+       - no face at all     -> 'other': set aside in 'Other pictures' (objects and places will use them later)
+    Choices the user made themselves are never changed."""
+    rows = db.all("""SELECT p.id, (SELECT COUNT(*) FROM faces f WHERE f.photo_id=p.id) nf,
+                            EXISTS(SELECT 1 FROM flags g WHERE g.photo_id=p.id AND g.code='duplicate') dup
+                     FROM photos p WHERE p.missing=0 AND p.hidden=0 AND p.stage>=2 AND p.error IS NULL AND p.decision IS NULL""")
+    inc = [r["id"] for r in rows if r["nf"] and not r["dup"]]
+    exc = [r["id"] for r in rows if r["dup"]]
+    oth = [r["id"] for r in rows if not r["nf"] and not r["dup"]]
+    for ids, d in ((inc, "include"), (exc, "exclude"), (oth, "other")):
+        if ids:
+            set_decision(db, ids, d)
+    return dict(included=len(inc), copies=len(exc), other=len(oth))

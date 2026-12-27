@@ -422,7 +422,7 @@ class BoardsPage(Page):
         if d.exec():
             ids = d.photo_ids()
             if not ids:
-                info(self, "No photos", "That choice has no included photos yet. Include photos in Review first."); return
+                info(self, "No photos", "That choice has no included photos yet. Scan some photos with faces first."); return
             self.create(ids, d.name.text().strip() or "Vision board", d.lay.currentText())
 
     def create(self, ids, name=None, layout="grid"):

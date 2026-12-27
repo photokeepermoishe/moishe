@@ -15,7 +15,7 @@ def safe_name(name, fallback="Unnamed"):
     return s[:80]
 
 
-def build_plan(db, dest, mode="copy", primary=None, include_people=True, include_collections=True):
+def build_plan(db, dest, mode="copy", primary=None, include_people=True, include_collections=True, include_other=True):
     """Returns {'ops': [...], 'folders': {rel_dir: count}, 'bytes': needed, 'shared': [photos in several folders]}."""
     primary = primary or {}
     targets = {}
@@ -28,6 +28,9 @@ def build_plan(db, dest, mode="copy", primary=None, include_people=True, include
             for r in db.all("SELECT photo_id FROM collection_photos WHERE collection_id=?", (c["id"],)):
                 if db.one("SELECT 1 FROM photos WHERE id=? AND missing=0", (r["photo_id"],)):
                     targets.setdefault(r["photo_id"], []).append(os.path.join("Collections", safe_name(c["name"])))
+    if include_other:
+        for r in db.all("SELECT id FROM photos WHERE decision='other' AND missing=0 AND hidden=0"):
+            targets.setdefault(r["id"], []).append("Other pictures")
     used, ops, folders, shared = {}, [], {}, []
     for pid, dirs in sorted(targets.items()):
         dirs = list(dict.fromkeys(dirs))
