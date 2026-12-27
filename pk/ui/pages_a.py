@@ -3,7 +3,7 @@ import os, time
 from PySide6.QtCore import Qt, Signal, QSize, QTimer
 from PySide6.QtGui import QPixmap, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QListWidget, QListWidgetItem, QFileDialog, QProgressBar,
-                               QComboBox, QSplitter, QLineEdit, QInputDialog, QPlainTextEdit, QStackedLayout, QGroupBox, QFrame)
+                               QComboBox, QSplitter, QLineEdit, QInputDialog, QPlainTextEdit, QStackedLayout, QGroupBox, QFrame, QStackedWidget, QListView, QMenu)
 from .. import review, people, scan, faces as F
 from .common import *
 
@@ -369,52 +369,74 @@ class ReviewPage(Page):
 
 
 class PeoplePage(Page):
+    """Gallery of people (like a photo app). Click a person to open them.
+    To merge: press 'Merge people', tick the people who are the same, press the green button."""
     UNCLEAR = -1
+    GALLERY_CSS = """QListWidget#gallery{background:transparent;border:none;outline:0}
+        QListWidget#gallery::item{border-radius:16px;padding:8px;color:#0b3a53}
+        QListWidget#gallery::item:hover{background:rgba(15,157,138,0.10)}
+        QListWidget#gallery::item:selected{background:rgba(15,157,138,0.25);color:#0b3a53}"""
 
     def __init__(self, win):
         super().__init__(win)
         self.model = FaceModel(self.db)
         self.cur = None
-        l = QVBoxLayout(self)
-        l.addWidget(heading("People", "The app already grouped the faces. Use Quick naming to say who is who. Use the lists below only to fix mistakes."))
-        quick = btn("Quick naming: answer simple questions (recommended)", self.quick, True)
-        l.addWidget(quick, 0, Qt.AlignLeft)
-        sp = QSplitter()
-        left = QWidget(); ll = QVBoxLayout(left); ll.setContentsMargins(0, 0, 0, 0)
-        self.lst = QListWidget(); self.lst.setIconSize(QSize(48, 48)); self.lst.setAccessibleName("People"); self.lst.setObjectName("peoplelist"); self.lst.setMinimumWidth(230); self.lst.setSpacing(2)
-        self.lst.currentItemChanged.connect(self.pick)
-        ll.addWidget(self.lst)
-        sp.addWidget(left)
-        right = QWidget(); rl = QVBoxLayout(right); rl.setContentsMargins(0, 0, 0, 0)
-        row = QHBoxLayout()
-        self.name = QLineEdit(); self.name.setPlaceholderText("Type a name"); self.name.setAccessibleName("Person name"); self.name.editingFinished.connect(self.rename)
-        self.merge_c = QComboBox(); self.merge_c.setAccessibleName("Merge into")
-        self.merge_b = btn("Merge into...", self.merge)
-        row.addWidget(QLabel("Name")); row.addWidget(self.name, 1); row.addWidget(self.merge_c); row.addWidget(self.merge_b)
-        rl.addLayout(row)
-        self.banner = QFrame(); bl = QHBoxLayout(self.banner); self.banner_t = QLabel("A clearer portrait is available."); bl.addWidget(self.banner_t, 1)
-        self.banner_b = btn("Use it", self.use_suggested); bl.addWidget(self.banner_b); self.banner.setObjectName("note"); rl.addWidget(self.banner)
-        self.grid = make_grid(self.model, 130, names=False)
-        self.grid.selectionModel().selectionChanged.connect(self.update_buttons)
-        rl.addWidget(self.grid, 1)
-        act = QHBoxLayout()
-        self.b_conf = btn("Yes, this person", self.confirm_sel, True)
-        self.b_rej = btn("Not this person", self.reject_sel)
-        self.b_unc = btn("Unclear", self.unclear_sel, tip="Leave this face out of all albums")
-        self.b_prof = btn("Use as profile picture", self.profile_sel)
-        self.b_split = btn("Split into new person", self.split_sel)
-        self.move_c = QComboBox(); self.move_c.setAccessibleName("Move to")
-        self.b_move = btn("Move to...", self.move_sel)
-        for w in (self.b_conf, self.b_rej, self.b_unc, self.b_prof, self.b_split, self.move_c, self.b_move):
-            act.addWidget(w)
-        rl.addLayout(act)
-        self.note = QLabel(); self.note.setWordWrap(True); self.note.setObjectName("muted")
-        rl.addWidget(self.note)
-        sp.addWidget(right); sp.setStretchFactor(1, 3)
-        l.addWidget(sp, 1)
-        self.empty = empty_state("")
-        l.addWidget(self.empty)
+        self._sug = None
+        self.merging = False
+        root = QVBoxLayout(self)
+        self.stack = QStackedWidget(); root.addWidget(self.stack, 1)
 
+        # ---- page 0: gallery of people ----
+        g = QWidget(); gl = QVBoxLayout(g); gl.setContentsMargins(0, 0, 0, 0)
+        gl.addWidget(heading("People", "Click a person to see their photos. Same person twice? Press Merge people."))
+        row = QHBoxLayout()
+        row.addWidget(btn("Quick naming: answer simple questions", self.quick, True))
+        self.merge_toggle = btn("Merge people", self.toggle_merge)
+        self.merge_toggle.setCheckable(True)
+        row.addWidget(self.merge_toggle)
+        self.merge_go = btn("Merge selected into one person", self.merge_selected, True)
+        self.merge_go.setObjectName("bigbtn"); self.merge_go.hide()
+        row.addWidget(self.merge_go); row.addStretch(1)
+        gl.addLayout(row)
+        self.hint = QLabel(""); self.hint.setObjectName("muted"); self.hint.setWordWrap(True); self.hint.hide()
+        gl.addWidget(self.hint)
+        self.lst = QListWidget(); self.lst.setObjectName("gallery"); self.lst.setAccessibleName("People")
+        self.lst.setViewMode(QListView.IconMode); self.lst.setIconSize(QSize(120, 120)); self.lst.setGridSize(QSize(160, 190))
+        self.lst.setResizeMode(QListView.Adjust); self.lst.setMovement(QListView.Static); self.lst.setWordWrap(True)
+        self.lst.setSpacing(6); self.lst.setUniformItemSizes(True); self.lst.setStyleSheet(self.GALLERY_CSS)
+        self.lst.currentItemChanged.connect(self.pick)
+        self.lst.itemClicked.connect(self.opened)
+        self.lst.itemSelectionChanged.connect(self.merge_state)
+        gl.addWidget(self.lst, 1)
+        self.empty = empty_state(""); gl.addWidget(self.empty)
+        self.stack.addWidget(g)
+
+        # ---- page 1: one person ----
+        d = QWidget(); dl = QVBoxLayout(d); dl.setContentsMargins(0, 0, 0, 0)
+        top = QHBoxLayout()
+        self.back = btn("< All people", self.show_gallery); top.addWidget(self.back)
+        self.avatar = QLabel(); self.avatar.setFixedSize(72, 72); top.addWidget(self.avatar)
+        self.name = QLineEdit(); self.name.setPlaceholderText("Type a name"); self.name.setAccessibleName("Person name")
+        self.name.setMinimumHeight(40); self.name.editingFinished.connect(self.rename)
+        top.addWidget(self.name, 1)
+        self.more_b = QPushButton("More  v"); self.more_menu = QMenu(self.more_b); self.more_b.setMenu(self.more_menu)
+        top.addWidget(self.more_b)
+        dl.addLayout(top)
+        self.banner = QFrame(); bl = QHBoxLayout(self.banner); self.banner_t = QLabel("A clearer portrait is available."); bl.addWidget(self.banner_t, 1)
+        self.banner_b = btn("Use it", self.use_suggested); bl.addWidget(self.banner_b); self.banner.setObjectName("note"); dl.addWidget(self.banner)
+        self.q = QLabel(""); self.q.setObjectName("muted"); self.q.setWordWrap(True); dl.addWidget(self.q)
+        self.grid = make_grid(self.model, 150, names=False)
+        self.grid.selectionModel().selectionChanged.connect(self.update_buttons)
+        dl.addWidget(self.grid, 1)
+        act = QHBoxLayout()
+        self.b_conf = btn("Yes, this is them", self.confirm_sel, True)
+        self.b_rej = btn("Not this person", self.reject_sel)
+        act.addWidget(self.b_conf); act.addWidget(self.b_rej); act.addStretch(1)
+        dl.addLayout(act)
+        self.note = QLabel(); self.note.setWordWrap(True); self.note.setObjectName("muted"); dl.addWidget(self.note)
+        self.stack.addWidget(d)
+
+    # ----- gallery -----
     def quick(self):
         from .quick import NamePeopleDialog
         NamePeopleDialog(self.win).exec()
@@ -445,52 +467,118 @@ class PeoplePage(Page):
         for r in self.db.all(f"""SELECT f.person_id pid, COUNT(DISTINCT p.id) n FROM photos p JOIN faces f ON f.photo_id=p.id
                                  WHERE f.state IN ('auto','confirmed') AND f.person_id IS NOT NULL AND {people.ELIGIBLE} GROUP BY f.person_id"""):
             nphotos[r["pid"]] = r["n"]
+        self._faces = nfaces
         rows = []
         for p in self.db.all("SELECT id,name,profile_face FROM people ORDER BY name='' , name, id"):
             if not nfaces.get(p["id"]) and not p["name"]:
                 continue
             rows.append((p, nfaces.get(p["id"], 0), nunc.get(p["id"], 0)))
         for p, n, unc in rows:
-            it = QListWidgetItem(f"{self.label(p)}\n{nphotos.get(p['id'], 0)} photo(s)" + (f", {unc} to check" if unc else ""))
+            it = QListWidgetItem(f"{self.label(p)}\n{nphotos.get(p['id'], 0)} photo(s)" + (f" - {unc} to check" if unc else ""))
+            it.setTextAlignment(Qt.AlignHCenter | Qt.AlignTop)
             it.setData(Qt.UserRole, p["id"])
             fid = p["profile_face"] or firstface.get(p["id"])
             if fid:
                 try:
-                    it.setIcon(QIcon(round_pixmap(pixmap(face_crop_path(self.db, fid), f"f{fid}"), 48)))
+                    it.setIcon(QIcon(round_pixmap(pixmap(face_crop_path(self.db, fid), f"f{fid}"), 120)))
                 except Exception:
                     pass
             self.lst.addItem(it)
         if n_unc:
-            it = QListWidgetItem(f"Marked unclear\n{n_unc} faces"); it.setData(Qt.UserRole, self.UNCLEAR); self.lst.addItem(it)
+            it = QListWidgetItem(f"Marked unclear\n{n_unc} faces"); it.setTextAlignment(Qt.AlignHCenter | Qt.AlignTop)
+            it.setData(Qt.UserRole, self.UNCLEAR); self.lst.addItem(it)
         self.lst.blockSignals(False)
         self.empty.setVisible(self.lst.count() == 0)
         has_model = bool(self.win.engine)
         self.empty.setText("" if self.lst.count() else ("Add photos and faces will be grouped here automatically." if has_model else "Face models are missing, so faces cannot be grouped. See the README (tools\\fetch_models.py)."))
-        target = keep
+        found = False
         for i in range(self.lst.count()):
-            if self.lst.item(i).data(Qt.UserRole) == target:
-                self.lst.setCurrentRow(i); break
-        else:
+            if self.lst.item(i).data(Qt.UserRole) == keep:
+                self.lst.setCurrentRow(i); found = True; break
+        if not found:
+            self.stack.setCurrentIndex(0)
             if self.lst.count():
                 self.lst.setCurrentRow(0)
         self.pick(self.lst.currentItem())
+        self.merge_state()
 
+    def opened(self, it):
+        if not self.merging and it is not None:
+            self.pick(it)
+            self.stack.setCurrentIndex(1)
+
+    def show_gallery(self):
+        self.stack.setCurrentIndex(0)
+
+    def toggle_merge(self):
+        self.merging = self.merge_toggle.isChecked()
+        self.lst.setSelectionMode(QListWidget.MultiSelection if self.merging else QListWidget.SingleSelection)
+        self.lst.clearSelection()
+        self.merge_toggle.setText("Cancel merging" if self.merging else "Merge people")
+        self.hint.setVisible(self.merging)
+        self.hint.setText("Click every picture that shows the same person (they get a highlight). Then press the yellow button.")
+        self.merge_state()
+
+    def merge_ids(self):
+        return [i.data(Qt.UserRole) for i in self.lst.selectedItems() if i.data(Qt.UserRole) > 0] if self.merging else []
+
+    def merge_state(self, *_):
+        ids = self.merge_ids()
+        self.merge_go.setVisible(self.merging and len(ids) >= 2)
+        self.merge_go.setText(f"Merge these {len(ids)} into one person")
+
+    def merge_selected(self):
+        ids = self.merge_ids()
+        if len(ids) < 2:
+            return
+        info = {p["id"]: p["name"] for p in self.db.all("SELECT id,name FROM people")}
+        # keep the one that has a name, then the one with the most faces
+        keep = sorted(ids, key=lambda i: (not info.get(i), -self._faces.get(i, 0)))[0]
+        names = [info[i] for i in ids if info.get(i)]
+        what = f'They will become "{info[keep]}".' if info.get(keep) else "You can name them afterwards."
+        if len(set(names)) > 1:
+            what = f'They have different names ({", ".join(sorted(set(names)))}). They will all become "{info[keep]}".'
+        if not confirm(self, "Merge people", f"Make these {len(ids)} people one person? {what}", "Merge"):
+            return
+        for i in ids:
+            if i != keep:
+                people.merge(self.db, i, keep)
+        self.merge_toggle.setChecked(False); self.toggle_merge()
+        self.cur = keep
+        self.changed("Merged into one person.")
+
+    # ----- one person -----
     def pick(self, it, *_):
         self.cur = it.data(Qt.UserRole) if it else None
         self.model.set_ids(self.face_ids(self.cur) if self.cur is not None else [])
-        names = [(p["id"], self.label(p)) for p in self.db.all("SELECT id,name FROM people ORDER BY name,id") if p["id"] != self.cur]
-        for c in (self.merge_c, self.move_c):
-            c.clear()
-            for i, n in names:
-                c.addItem(n, i)
-        self.move_c.insertItem(0, "A new person", 0)
-        self.move_c.setCurrentIndex(0)
         p = self.db.one("SELECT * FROM people WHERE id=?", (self.cur,)) if self.cur and self.cur > 0 else None
-        self.name.setEnabled(bool(p)); self.name.setText(p["name"] if p else "")
-        self.merge_c.setEnabled(bool(p)); self.merge_b.setEnabled(bool(p))
+        self.name.setEnabled(bool(p)); self.name.setText(p["name"] if p else ("Marked unclear" if self.cur == self.UNCLEAR else ""))
+        if it is not None and not it.icon().isNull():
+            self.avatar.setPixmap(it.icon().pixmap(72, 72))
+        else:
+            self.avatar.clear()
         sug = people.suggest_profile(self.db, p["id"]) if p else None
         self.banner.setVisible(bool(sug)); self._sug = sug
+        self.q.setText("Look at the pictures. Tick the ones that are NOT this person and press 'Not this person'." if p else "")
+        self.build_menu()
         self.update_buttons()
+
+    def build_menu(self):
+        m = self.more_menu; m.clear()
+        real = self.cur is not None and self.cur > 0
+        others = [(p["id"], self.label(p)) for p in self.db.all("SELECT id,name FROM people ORDER BY name='',name,id") if p["id"] != self.cur]
+        if real:
+            m.addAction("Use selected picture as profile picture", self.profile_sel)
+            m.addAction("Not sure who this is (leave out)", self.unclear_sel)
+            m.addAction("Split selected pictures into a new person", self.split_sel)
+            sm = m.addMenu("This is the same person as...")
+            for i, n in others:
+                sm.addAction(n, lambda i=i: self.merge(i))
+            sm.setEnabled(bool(others))
+        mv = m.addMenu("Move selected pictures to...")
+        mv.addAction("A new person", lambda: self.move_sel(0))
+        for i, n in others:
+            mv.addAction(n, lambda i=i: self.move_sel(i))
 
     def sel(self):
         return selected_ids(self.grid)
@@ -498,9 +586,7 @@ class PeoplePage(Page):
     def update_buttons(self, *_):
         s = bool(self.sel())
         real = self.cur is not None and self.cur > 0
-        for b in (self.b_conf, self.b_rej, self.b_unc, self.b_prof, self.b_split):
-            b.setEnabled(s and real)
-        self.b_move.setEnabled(s)
+        self.b_conf.setEnabled(s and real); self.b_rej.setEnabled(s and real)
 
     def changed(self, msg=""):
         self.note.setText(msg)
@@ -513,9 +599,8 @@ class PeoplePage(Page):
             if p and p["name"] != self.name.text().strip():
                 people.rename(self.db, self.cur, self.name.text()); self.changed("Saved.")
 
-    def merge(self):
-        t = self.merge_c.currentData()
-        if t and confirm(self, "Merge people", f"Move all faces from this group into \"{self.merge_c.currentText()}\"?", "Merge"):
+    def merge(self, t):
+        if t and confirm(self, "Same person", f"Move all pictures of this person into \"{self.db.one('SELECT name FROM people WHERE id=?', (t,))['name'] or 'the other person'}\"?", "Merge"):
             people.merge(self.db, self.cur, t); self.cur = t; self.changed("Merged.")
 
     def confirm_sel(self):
@@ -525,7 +610,7 @@ class PeoplePage(Page):
         p = self.db.one("SELECT profile_face FROM people WHERE id=?", (self.cur,))
         if p and not p["profile_face"] and self.sel():
             people.set_profile(self.db, self.cur, self.sel()[0])
-        self.changed("Confirmed. Look-alikes waiting for review were checked again using this.")
+        self.changed("Thanks. Look-alikes waiting for review were checked again using this.")
 
     def reject_sel(self):
         dest = None
@@ -550,14 +635,15 @@ class PeoplePage(Page):
         if s:
             self.cur = people.split(self.db, s); self.changed("Split into a new person.")
 
-    def move_sel(self):
-        t = self.move_c.currentData()
+    def move_sel(self, t):
+        ids = self.sel()
+        if not ids:
+            self.note.setText("Click the pictures you want to move first."); return
         if not t:
-            ids = self.sel()
             t = people.split(self.db, ids); self.cur = t
         else:
-            people.move(self.db, self.sel(), t)
-        self.changed("Moved. Faces you move are treated as confirmed.")
+            people.move(self.db, ids, t)
+        self.changed("Moved. Pictures you move are treated as confirmed.")
 
     def use_suggested(self):
         people.set_profile(self.db, self.cur, self._sug); self.changed("Profile picture updated.")
