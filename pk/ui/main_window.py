@@ -5,7 +5,7 @@ from PySide6.QtCore import QSize
 from PySide6.QtGui import QPalette, QColor, QPixmap, QPainter, QIcon, QFont
 from PySide6.QtWidgets import QMainWindow, QWidget, QHBoxLayout, QListWidget, QListWidgetItem, QStackedWidget, QLabel, QVBoxLayout, QApplication
 from .. import export, review, people
-from .common import confirm, info
+from .common import confirm, info, log_error
 from ..paths import resource
 from .pages_a import ImportPage, ReviewPage, PeoplePage, LibraryPage, VISIBLE
 from .pages_b import ExportPage, PrivacyPage, SettingsPage, HelpPage, HomePage
@@ -157,6 +157,11 @@ class MainWindow(QMainWindow):
         self.update_badges()
         if self.db.get("auto_update", "1") == "1" and not os.environ.get("PHOTOKEEPER_SMOKE") and getattr(sys, "frozen", False):
             QTimer.singleShot(4000, self.check_updates)
+        try:
+            from .. import backup
+            backup.make_daily(self.db)
+        except Exception as e:
+            log_error(f"daily backup: {e}")
         review.auto_sort(self.db)  # older catalogs: sort anything still undecided
         ids = export.recover_interrupted(self.db)
         if ids:
@@ -219,6 +224,11 @@ class MainWindow(QMainWindow):
         from PySide6.QtWidgets import QProgressDialog
         from .. import updater
         win = self
+        try:
+            from .. import backup
+            backup.make(self.db, "before-update")
+        except Exception as e:
+            log_error(f"backup before-update: {e}")
         busy = [n for n in ("Import", "Export") if getattr(self.pages.get(n), "job", None)]
         if busy:
             from PySide6.QtWidgets import QMessageBox
@@ -285,6 +295,11 @@ class MainWindow(QMainWindow):
         name = getattr(self.engine, "name", "opencv")
         old = self.db.get("engine")
         if old and old != name and self.db.one("SELECT 1 FROM faces LIMIT 1"):
+            try:
+                from .. import backup
+                backup.make(self.db, "before-model-change")
+            except Exception:
+                pass
             if confirm(self, "Face model changed", f"Face data was made with a different model ({old}). It must be rebuilt for {name}. Names you gave people will need re-entering; review decisions and collections are kept. Rebuild on the next scan?", "Rebuild"):
                 people.reset_faces(self.db)
         self.db.set("engine", name)

@@ -3,7 +3,7 @@ import csv, os, shutil, webbrowser
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QVBoxLayout, QHBoxLayout, QLabel, QRadioButton, QCheckBox, QLineEdit, QFileDialog, QTreeWidget, QTreeWidgetItem,
                                QTableWidget, QTableWidgetItem, QComboBox, QProgressBar, QListWidget, QListWidgetItem, QButtonGroup, QWidget, QPlainTextEdit, QFrame)
-from .. import export, review, people
+from .. import export, review, people, backup
 from ..paths import data_dir, sub
 from .common import *
 from .pages_a import Page, btn
@@ -235,9 +235,16 @@ class PrivacyPage(Page):
             shutil.rmtree(sub(n), ignore_errors=True)
         info(self, "Done", "Previews will be made again when needed.")
 
+    def safe_backup(self, why):
+        try:
+            backup.make(self.db, why)
+        except Exception as e:
+            log_error(f"backup {why}: {e}")
+
     def del_faces(self):
         if confirm(self, "Delete face data", "Delete all face groups, names and corrections? Review decisions and collections stay. A new scan will find faces again.", "Delete face data"):
-            for t in ("faces", "people", "rejected"):
+            self.safe_backup("before-delete-faces")
+            for t in ("faces", "people", "rejected", "seeds", "not_same"):
                 self.db.q(f"DELETE FROM {t}")
             self.db.q("UPDATE photos SET stage=0"); self.db.commit()
             shutil.rmtree(sub("faces"), ignore_errors=True)
@@ -245,7 +252,8 @@ class PrivacyPage(Page):
 
     def del_all(self):
         if confirm(self, "Delete all app data", "Delete everything the app has saved: folders list, decisions, people, collections, boards and previews? Your photos are not touched.", "Delete everything"):
-            for t in ("roots", "excluded_dirs", "photos", "flags", "dupgroups", "people", "faces", "rejected", "corrections", "collections", "collection_photos", "boards", "jobs", "ops"):
+            self.safe_backup("before-delete-all")
+            for t in ("seeds", "not_same", "roots", "excluded_dirs", "photos", "flags", "dupgroups", "people", "faces", "rejected", "corrections", "collections", "collection_photos", "boards", "jobs", "ops"):
                 self.db.q(f"DELETE FROM {t}")
             self.db.commit()
             for n in ("previews", "faces", "thumbs"):
@@ -290,13 +298,48 @@ class SettingsPage(Page):
         self.auto.toggled.connect(lambda v: self.db.set("auto_update", "1" if v else "0"))
         r = QHBoxLayout(); r.addWidget(btn("Check for updates now", lambda: self.win.check_updates(True))); r.addWidget(QLabel(f"You have version {VERSION}")); r.addStretch()
         bl.addWidget(self.auto); bl.addLayout(r); l.addWidget(box)
+        bk = QFrame(); bk.setObjectName("statuscard"); kl = QVBoxLayout(bk)
+        bt = QLabel("Backups of your names and choices"); bt.setObjectName("settingtitle"); kl.addWidget(bt)
+        bh = QLabel("The app saves a backup automatically once a day and before every update, re-scan or delete. Your photos are never copied or changed. If something goes wrong, pick a backup and restore it.")
+        bh.setObjectName("muted"); bh.setWordWrap(True); kl.addWidget(bh)
+        self.bk_list = QComboBox(); self.bk_list.setAccessibleName("Backups"); kl.addWidget(self.bk_list)
+        br = QHBoxLayout(); br.addWidget(btn("Back up now", self.backup_now)); br.addWidget(btn("Restore the selected backup...", self.restore_backup)); br.addStretch(); kl.addLayout(br)
+        l.addWidget(bk)
+        self.fill_backups()
         self.note = QLabel(""); self.note.setObjectName("muted"); l.addWidget(self.note)
         l.addWidget(tog, 0, Qt.AlignLeft); l.addWidget(self.adv)
         l.addWidget(btn("Re-scan all photos with the current detail", self.rescan), 0, Qt.AlignLeft)
         l.addStretch()
 
+    def fill_backups(self):
+        self.bk_list.clear()
+        for path, when, reason, ppl, photos in backup.listing():
+            why = {"daily": "automatic", "before-update": "before an update", "before-rescan": "before a re-scan", "manual": "made by you",
+                   "before-restore": "before a restore", "before-delete-faces": "before deleting faces", "before-delete-all": "before deleting everything"}.get(reason, reason)
+            self.bk_list.addItem(f"{when}  ({why}): {ppl} named people, {photos} photos", str(path))
+        if not self.bk_list.count():
+            self.bk_list.addItem("No backups yet")
+
+    def backup_now(self):
+        backup.make(self.db, "manual"); self.fill_backups(); self.note.setText("Backup saved.")
+
+    def restore_backup(self):
+        path = self.bk_list.currentData()
+        if not path:
+            return
+        if confirm(self, "Restore backup", "Go back to the names, people and choices saved in this backup? What you have now is saved as a backup first, so you can undo this. Your photos are not touched.", "Restore"):
+            try:
+                backup.restore(self.db, path)
+            except Exception as e:
+                self.note.setText(f"Could not restore: {e}"); return
+            self.fill_backups(); self.win.refresh_all(); self.note.setText("Restored. Everything is back as it was in that backup.")
+
     def rescan(self):
         if confirm(self, "Re-scan everything", "Analyse every photo again with the current scan detail? Names you gave to people and your include/exclude choices are kept where possible, but face groups are rebuilt. It can take a while.", "Re-scan"):
+            try:
+                backup.make(self.db, "before-rescan")
+            except Exception as e:
+                log_error(f"backup before-rescan: {e}")
             people.keep_seeds(self.db)
             self.db.q("UPDATE photos SET stage=0"); self.db.q("DELETE FROM faces WHERE state='auto'"); self.db.commit()
             self.win.go("Import"); self.win.pages["Import"].start()

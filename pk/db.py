@@ -41,9 +41,13 @@ class DB:
         self._local = threading.local()
         self.lock = threading.RLock()
         self.q("PRAGMA journal_mode=WAL")
+        self.ensure_schema()
+
+    def ensure_schema(self):
+        """Create missing tables and add columns that catalogs made by an older version lack."""
         self.con.executescript(SCHEMA)
         cols = [r[1] for r in self.con.execute("PRAGMA table_info(ops)")]
-        if "error" not in cols:  # catalogs made by an older version
+        if "error" not in cols:
             self.con.execute("ALTER TABLE ops ADD COLUMN error TEXT")
         self.con.commit()
 

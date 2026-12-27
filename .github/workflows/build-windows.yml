@@ -14,9 +14,8 @@ jobs:
       - name: Stamp build number
         shell: pwsh
         run: Set-Content pk/_build.py "BUILD = $env:GITHUB_RUN_NUMBER"
-      - name: Run tests (a failure here is reported but does not stop the build)
+      - name: Run tests (a failure STOPS the build and the release)
         run: python -m pytest -q tests
-        continue-on-error: true
         env: { QT_QPA_PLATFORM: offscreen }
       - run: pyinstaller photokeeper.spec --noconfirm
       - name: Self-check the packaged program (face engine must start inside the exe)

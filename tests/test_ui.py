@@ -103,3 +103,13 @@ def test_quick_naming(qapp, db, library, monkeypatch):
         d.name.setText("alice"); n = len(d.queue); d.save_name()
         assert db.one("SELECT COUNT(*) c FROM people WHERE lower(name)='alice'")["c"] == 1
     d.finish(); assert d.stack.currentIndex() == 2
+
+
+def test_settings_backup_card(qapp, db, library):
+    from pk.ui.main_window import MainWindow
+    from pk import backup
+    w = MainWindow(db, None)
+    page = w.pages["Settings"]
+    page.backup_now()
+    assert page.bk_list.count() >= 1 and page.bk_list.currentData()
+    assert len(backup.listing()) >= 1
