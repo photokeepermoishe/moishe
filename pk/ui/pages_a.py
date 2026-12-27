@@ -70,13 +70,17 @@ class ImportPage(Page):
         self.pct = QLabel(""); self.pct.setObjectName("bigpct")
         top.addWidget(self.chip); top.addStretch(); top.addWidget(self.pct); cl.addLayout(top)
         self.bar = QProgressBar(); self.bar.setAccessibleName("Scan progress"); self.bar.setTextVisible(False); self.bar.setFixedHeight(16); cl.addWidget(self.bar)
-        tiles = QHBoxLayout(); self.tile = {}
-        for key, label, color in (("found", "Photos found", "#16b2a0"), ("done", "Analysed", "#2d9cdb"), ("faces", "Faces found", "#7c5cff"), ("bad", "Could not read", "#ff7060")):
-            t = QFrame(); t.setObjectName("tile"); t.setStyleSheet(f"#tile {{ border-top: 4px solid {color}; }}")
-            tl = QVBoxLayout(t); tl.setSpacing(0)
-            v = QLabel("0"); v.setObjectName("tilenum"); v.setStyleSheet(f"color: {color};"); c = QLabel(label); c.setObjectName("muted")
-            tl.addWidget(v); tl.addWidget(c); tiles.addWidget(t); self.tile[key] = v
-        cl.addLayout(tiles)
+        self.tile = {}
+        for row_keys in ((("found", "Pictures in the folder", "#16b2a0"), ("copies", "Copies (same picture twice)", "#f5a623"), ("unique", "Different pictures", "#27ae60")),
+                         (("left", "Still to scan", "#2d9cdb"), ("done", "Scanned", "#1f78b4"), ("faces", "Faces found", "#7c5cff"), ("bad", "Could not read", "#ff7060"))):
+            tiles = QHBoxLayout()
+            for key, label, color in row_keys:
+                t = QFrame(); t.setObjectName("tile"); t.setStyleSheet(f"#tile {{ border-top: 4px solid {color}; }}")
+                tl = QVBoxLayout(t); tl.setSpacing(0)
+                v = QLabel("0"); v.setObjectName("tilenum"); v.setStyleSheet(f"color: {color};"); c = QLabel(label); c.setObjectName("muted"); c.setWordWrap(True)
+                tl.addWidget(v); tl.addWidget(c); tiles.addWidget(t); self.tile[key] = v
+            cl.addLayout(tiles)
+        self._copy_t = 0.0; self._copies = 0
         self.msg = QLabel("Add a folder, then press Scan. Progress appears here."); self.msg.setWordWrap(True); cl.addWidget(self.msg)
         self.cur = QLabel(""); self.cur.setObjectName("muted"); cl.addWidget(self.cur)
         l.addWidget(card)
@@ -172,26 +176,33 @@ class ImportPage(Page):
         sc = self.scanner
         if not sc:
             return
+        total = getattr(sc, "total", 0) if sc.phase != "finding" else 0
+        if time.time() - self._copy_t > 2:  # exact copies = same file content; counted from what is already read
+            self._copy_t = time.time()
+            r = self.db.one("SELECT COALESCE(SUM(n-1),0) c FROM (SELECT COUNT(*) n FROM photos WHERE sha256 IS NOT NULL AND missing=0 GROUP BY sha256 HAVING n>1)")
+            self._copies = int(r["c"] or 0)
         self.tile["found"].setText(f"{sc.found:,}"); self.tile["done"].setText(f"{sc.done:,}"); self.tile["faces"].setText(f"{sc.faces:,}"); self.tile["bad"].setText(f"{sc.errors:,}")
+        self.tile["copies"].setText(f"{self._copies:,}"); self.tile["unique"].setText(f"{max(sc.found - self._copies, 0):,}")
+        self.tile["left"].setText(f"{max(total - sc.done, 0):,}" if total else "...")
         if sc.phase == "finding":
-            self.msg.setText(f"Looking for photos... {sc.found:,} found so far."); self.cur.setText("")
+            self.msg.setText(f"Step 1: counting the pictures in the folder... {sc.found:,} found so far."); self.cur.setText("")
         elif sc.phase == "analysing" and sc.total:
             el = max(time.time() - sc.started, 0.1); rate = sc.done / el
             left = (sc.total - sc.done) / rate if rate > 0 and sc.done else None
             eta = "" if left is None else (f" About {int(left // 60)} min {int(left % 60)} s left." if left >= 60 else f" About {int(left)} s left.")
-            self.msg.setText(f"Analysing photo {sc.done:,} of {sc.total:,} at {rate:.1f} photos per second.{eta} You can use other screens meanwhile.")
+            self.msg.setText(f"Step 2: {sc.found:,} pictures in the folder, {self._copies:,} are copies. Scanned {sc.done:,}, still to scan {sc.total - sc.done:,}. Speed: {rate:.1f} photos per second.{eta} You can use other screens meanwhile.")
             self.cur.setText(f"Now: {sc.current}" if sc.current else "")
 
     def on_progress(self, d, t):
         self.bar.setRange(0, max(t, 1)); self.bar.setValue(d)
-        self.pct.setText(f"{d * 100 // t}%" if t else "")
+        self.pct.setText(f"{d * 100 // t}%   ({d:,} of {t:,} scanned)" if t else "")
         if not self.pause_b.text() == "Resume":
             self.set_chip("Scanning", "work")
         self.win.statusBar().showMessage(f"Scanning {d}/{t}")
 
     def on_done(self, n):
         self.job = None
-        self.timer.stop(); self.tick()
+        self._copy_t = 0.0; self.timer.stop(); self.tick()
         stopped = self.scanner._cancel.is_set()
         self.set_chip("Stopped" if stopped else "Finished", "stop" if stopped else "ok")
         self.bar.setRange(0, 1); self.bar.setValue(0 if stopped else 1); self.pct.setText("" if stopped else "100%"); self.cur.setText("")
@@ -200,7 +211,7 @@ class ImportPage(Page):
         if not stopped:
             r = review.auto_sort(self.db)  # faces-only: photos with faces go to People, the rest are set aside
             people.assign_pending(self.db)
-            self.msg.setText(self.msg.text() + f" {r['included']} photos with faces were sorted into people; {r['other']} without faces were set aside in Other pictures.")
+            self.msg.setText(self.msg.text() + f" Result: {r['included']} pictures with faces went to People, {r['other']} without faces went to Other pictures, {r['copies']} copies were left out (the original stays).")
         self.refresh(); self.win.refresh_all()
         if not stopped and n:
             self.win.go("Home")
