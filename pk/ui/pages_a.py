@@ -199,14 +199,33 @@ class ImportPage(Page):
         now = time.time()
         if sc.phase != "analysing" or sc.done < self._live_done + 10 or now < self._live_next:
             return
-        try:
-            review.recompute(self.db); review.auto_sort(self.db); people.assign_pending(self.db)
-            for n in ("People", "Review", "Home"):
-                self.win.pages[n].refresh()
-        except Exception:
-            pass  # a busy moment; the next round (or the final sort) catches up
+        if getattr(self, "_livej", None) is not None:
+            return
+        db = self.db
+
+        def work(prog):
+            review.recompute(db); review.auto_sort(db); people.assign_pending(db)
+            return time.time() - now
+        self._livej = Job(work, self)
+        self._livej.done.connect(self._live_done_cb)
+        self._livej.failed.connect(lambda m: self._live_done_cb(None))
         self._live_done = sc.done
-        self._live_next = time.time() + max(15.0, 3 * (time.time() - now))
+        self._live_next = now + 15.0
+        self._livej.start()
+
+    def _live_done_cb(self, took):
+        self._livej = None
+        if took:
+            self._live_next = time.time() + max(15.0, 3 * took)
+        from .main_window import NAMES
+        w = self.win
+        cur = NAMES[w.side.currentRow()]
+        pp = w.pages["People"]
+        w.dirty = set(NAMES) - {"Import"}
+        # redraw only the page being looked at, and never under someone who is merging or looking at one person
+        if cur != "Import" and not (cur == "People" and (pp.merging or pp.stack.currentIndex() == 1)):
+            w.dirty.discard(cur); w.pages[cur].refresh()
+        w.update_badges()
 
     def on_progress(self, d, t):
         self.bar.setRange(0, max(t, 1)); self.bar.setValue(d)
@@ -494,6 +513,7 @@ class PeoplePage(Page):
                                  WHERE f.state IN ('auto','confirmed') AND f.person_id IS NOT NULL AND {people.ELIGIBLE} GROUP BY f.person_id"""):
             nphotos[r["pid"]] = r["n"]
         self._faces = nfaces
+        need = []
         rows = []
         for p in self.db.all("SELECT id,name,profile_face FROM people ORDER BY name='' , name, id"):
             if not nfaces.get(p["id"]) and not p["name"]:
@@ -504,10 +524,12 @@ class PeoplePage(Page):
             it.setData(Qt.UserRole, p["id"])
             fid = p["profile_face"] or firstface.get(p["id"])
             if fid:
-                try:
-                    it.setData(AVATAR_ROLE, round_pixmap(pixmap(face_crop_path(self.db, fid), f"f{fid}"), 120))
-                except Exception:
-                    pass
+                it.setData(Qt.UserRole + 6, fid)
+                cp = self.cartoon_file(fid)
+                if os.path.exists(cp):
+                    it.setData(AVATAR_ROLE, round_pixmap(pixmap(cp, f"c{fid}"), 120))
+                else:
+                    need.append(fid)
             self.lst.addItem(it)
         if n_unc:
             it = QListWidgetItem(f"Marked unclear\n{n_unc} faces"); it.setData(Qt.UserRole, self.UNCLEAR); self.lst.addItem(it)
@@ -525,6 +547,41 @@ class PeoplePage(Page):
                 self.lst.setCurrentRow(0)
         self.pick(self.lst.currentItem())
         self.merge_state()
+        self.make_avatars(need)
+
+    @staticmethod
+    def cartoon_file(fid):
+        from ..paths import sub
+        return str(sub("faces") / f"c{fid}.jpg")
+
+    def make_avatars(self, need):
+        """Draw the cartoon profile pictures in the background so the screen never freezes."""
+        if not need or getattr(self, "_avj", None) is not None:
+            return
+        db = self.db
+
+        def work(prog):
+            from .. import avatar
+            for k, fid in enumerate(need):
+                try:
+                    avatar.make_cartoon(face_crop_path(db, fid), self.cartoon_file(fid))
+                except Exception:
+                    pass
+                prog(k + 1, len(need))
+            return len(need)
+        self._avj = Job(work, self)
+        self._avj.done.connect(self._avatars_ready)
+        self._avj.failed.connect(lambda m: setattr(self, "_avj", None))
+        self._avj.start()
+
+    def _avatars_ready(self, *_):
+        self._avj = None
+        for i in range(self.lst.count()):
+            it = self.lst.item(i); fid = it.data(Qt.UserRole + 6)
+            if fid and os.path.exists(self.cartoon_file(fid)):
+                it.setData(AVATAR_ROLE, round_pixmap(pixmap(self.cartoon_file(fid), f"c{fid}"), 120))
+        self.lst.viewport().update()
+        self.pick(self.lst.currentItem())
 
     def opened(self, it):
         if not self.merging and it is not None:
