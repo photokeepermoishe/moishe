@@ -401,9 +401,9 @@ class PeoplePage(Page):
         self.hint = QLabel(""); self.hint.setObjectName("muted"); self.hint.setWordWrap(True); self.hint.hide()
         gl.addWidget(self.hint)
         self.lst = QListWidget(); self.lst.setObjectName("gallery"); self.lst.setAccessibleName("People")
-        self.lst.setViewMode(QListView.IconMode); self.lst.setIconSize(QSize(120, 120)); self.lst.setGridSize(QSize(160, 190))
-        self.lst.setResizeMode(QListView.Adjust); self.lst.setMovement(QListView.Static); self.lst.setWordWrap(True)
-        self.lst.setSpacing(6); self.lst.setUniformItemSizes(True); self.lst.setStyleSheet(self.GALLERY_CSS)
+        self.lst.setViewMode(QListView.IconMode); self.lst.setItemDelegate(PersonDelegate(self.lst)); self.lst.setGridSize(PersonDelegate.CELL)
+        self.lst.setResizeMode(QListView.Adjust); self.lst.setMovement(QListView.Static); self.lst.setMouseTracking(True)
+        self.lst.setSpacing(0); self.lst.setUniformItemSizes(True); self.lst.setStyleSheet("QListWidget#gallery{background:transparent;border:none;outline:0}")
         self.lst.currentItemChanged.connect(self.pick)
         self.lst.itemClicked.connect(self.opened)
         self.lst.itemSelectionChanged.connect(self.merge_state)
@@ -475,18 +475,16 @@ class PeoplePage(Page):
             rows.append((p, nfaces.get(p["id"], 0), nunc.get(p["id"], 0)))
         for p, n, unc in rows:
             it = QListWidgetItem(f"{self.label(p)}\n{nphotos.get(p['id'], 0)} photo(s)" + (f" - {unc} to check" if unc else ""))
-            it.setTextAlignment(Qt.AlignHCenter | Qt.AlignTop)
             it.setData(Qt.UserRole, p["id"])
             fid = p["profile_face"] or firstface.get(p["id"])
             if fid:
                 try:
-                    it.setIcon(QIcon(round_pixmap(pixmap(face_crop_path(self.db, fid), f"f{fid}"), 120)))
+                    it.setData(AVATAR_ROLE, round_pixmap(pixmap(face_crop_path(self.db, fid), f"f{fid}"), 120))
                 except Exception:
                     pass
             self.lst.addItem(it)
         if n_unc:
-            it = QListWidgetItem(f"Marked unclear\n{n_unc} faces"); it.setTextAlignment(Qt.AlignHCenter | Qt.AlignTop)
-            it.setData(Qt.UserRole, self.UNCLEAR); self.lst.addItem(it)
+            it = QListWidgetItem(f"Marked unclear\n{n_unc} faces"); it.setData(Qt.UserRole, self.UNCLEAR); self.lst.addItem(it)
         self.lst.blockSignals(False)
         self.empty.setVisible(self.lst.count() == 0)
         has_model = bool(self.win.engine)
@@ -553,8 +551,9 @@ class PeoplePage(Page):
         self.model.set_ids(self.face_ids(self.cur) if self.cur is not None else [])
         p = self.db.one("SELECT * FROM people WHERE id=?", (self.cur,)) if self.cur and self.cur > 0 else None
         self.name.setEnabled(bool(p)); self.name.setText(p["name"] if p else ("Marked unclear" if self.cur == self.UNCLEAR else ""))
-        if it is not None and not it.icon().isNull():
-            self.avatar.setPixmap(it.icon().pixmap(72, 72))
+        pm = it.data(AVATAR_ROLE) if it is not None else None
+        if isinstance(pm, QPixmap) and not pm.isNull():
+            self.avatar.setPixmap(pm.scaled(72, 72, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         else:
             self.avatar.clear()
         sug = people.suggest_profile(self.db, p["id"]) if p else None

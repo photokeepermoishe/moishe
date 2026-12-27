@@ -195,6 +195,45 @@ class TileDelegate(QStyledItemDelegate):
         p.restore()
 
 
+AVATAR_ROLE = Qt.UserRole + 5
+
+
+class PersonDelegate(QStyledItemDelegate):
+    """Draws one person as a card: round picture, name, photo count. Painted by hand so it looks the same at any screen scaling."""
+    CELL = QSize(170, 200)
+    AV = 120
+
+    def sizeHint(self, option, index):
+        return self.CELL
+
+    def paint(self, painter, option, index):
+        painter.save(); painter.setRenderHint(QPainter.Antialiasing); painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        r = QRectF(option.rect).adjusted(5, 5, -5, -5)
+        sel = bool(option.state & QStyle.State_Selected); hov = bool(option.state & QStyle.State_MouseOver)
+        if sel or hov:
+            painter.setPen(QPen(QColor("#0f9d8a"), 2) if sel else Qt.NoPen)
+            painter.setBrush(QColor(15, 157, 138, 60 if sel else 25))
+            painter.drawRoundedRect(r, 16, 16)
+        ax = r.center().x() - self.AV / 2; ay = r.top() + 10
+        pm = index.data(AVATAR_ROLE)
+        target = QRectF(ax, ay, self.AV, self.AV)
+        if isinstance(pm, QPixmap) and not pm.isNull():
+            painter.drawPixmap(target.toRect(), pm)
+        else:
+            painter.setPen(Qt.NoPen); painter.setBrush(QColor("#b9d9d4")); painter.drawEllipse(target)
+        painter.setPen(QPen(QColor(255, 255, 255, 200), 3)); painter.setBrush(Qt.NoBrush); painter.drawEllipse(target)
+        lines = (index.data(Qt.DisplayRole) or "").split("\n")
+        f = QFont(option.font); f.setBold(True); f.setPointSizeF(f.pointSizeF() + 1)
+        fm = QFontMetrics(f)
+        top = int(ay + self.AV + 8)
+        painter.setPen(QColor("#0b3a53")); painter.setFont(f)
+        painter.drawText(QRectF(r.left() + 4, top, r.width() - 8, fm.height() + 2), Qt.AlignHCenter | Qt.AlignVCenter, fm.elidedText(lines[0], Qt.ElideRight, int(r.width() - 8)))
+        f2 = QFont(option.font); fm2 = QFontMetrics(f2); painter.setFont(f2); painter.setPen(QColor("#4b6b7c"))
+        painter.drawText(QRectF(r.left() + 4, top + fm.height() + 2, r.width() - 8, fm2.height() + 2), Qt.AlignHCenter | Qt.AlignVCenter,
+                         fm2.elidedText(" - ".join(lines[1:]), Qt.ElideRight, int(r.width() - 8)))
+        painter.restore()
+
+
 def make_grid(model, size=THUMB, multi=True, names=True):
     v = QListView()
     v.setViewMode(QListView.IconMode)
