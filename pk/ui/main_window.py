@@ -219,6 +219,12 @@ class MainWindow(QMainWindow):
         from PySide6.QtWidgets import QProgressDialog
         from .. import updater
         win = self
+        busy = [n for n in ("Import", "Export") if getattr(self.pages.get(n), "job", None)]
+        if busy:
+            from PySide6.QtWidgets import QMessageBox
+            if QMessageBox.question(self, "Work in progress", "Photos are still being " + ("scanned" if busy[0] == "Import" else "saved") +
+                                    ". Installing now stops it. Progress is kept and you can continue afterwards.\n\nInstall the update anyway?") != QMessageBox.Yes:
+                return
         dlg = QProgressDialog("Downloading the update...", "Cancel", 0, 100, win)
         dlg.setWindowTitle("Updating Photo Keeper"); dlg.setMinimumDuration(0); dlg.setAutoClose(False); dlg.setAutoReset(False); dlg.setMinimumWidth(420)
         dlg.setWindowModality(Qt.WindowModal); dlg.setValue(0); dlg.show()
