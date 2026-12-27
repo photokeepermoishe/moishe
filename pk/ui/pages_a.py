@@ -527,11 +527,11 @@ class PeoplePage(Page):
             fid = p["profile_face"] or firstface.get(p["id"])
             if fid:
                 it.setData(Qt.UserRole + 6, fid)
-                cp = self.cartoon_file(fid)
+                cp = self.cartoon_file(p["id"], fid)
                 if os.path.exists(cp):
-                    it.setData(AVATAR_ROLE, round_pixmap(pixmap(cp, f"c{fid}"), 120))
+                    it.setData(AVATAR_ROLE, round_pixmap(pixmap(cp, f"p{p['id']}_{fid}"), 120))
                 else:
-                    need.append(fid)
+                    need.append((p["id"], fid))
             self.lst.addItem(it)
         if n_unc:
             it = QListWidgetItem(f"Marked unclear\n{n_unc} faces"); it.setData(Qt.UserRole, self.UNCLEAR); self.lst.addItem(it)
@@ -552,9 +552,9 @@ class PeoplePage(Page):
         self.make_avatars(need)
 
     @staticmethod
-    def cartoon_file(fid):
+    def cartoon_file(pid, fid):
         from ..paths import sub
-        return str(sub("faces") / f"c{fid}.jpg")
+        return str(sub("faces") / f"portrait_{pid}_{fid}.jpg")
 
     def make_avatars(self, need):
         """Draw the cartoon profile pictures in the background so the screen never freezes."""
@@ -568,12 +568,12 @@ class PeoplePage(Page):
             except Exception as e:
                 log_error(f"avatar module: {e}")
                 raise
-            for k, fid in enumerate(need):
+            for k, (pid, fid) in enumerate(need):
                 try:
-                    avatar.make_cartoon(face_crop_path(db, fid), self.cartoon_file(fid))
+                    avatar.make_portrait(db, pid, fid, self.cartoon_file(pid, fid))
                 except Exception as e:
                     self._avfail.add(fid)
-                    log_error(f"avatar for face {fid}: {type(e).__name__}: {e}")
+                    log_error(f"portrait for person {pid}: {type(e).__name__}: {e}")
                 prog(k + 1, len(need))
             return len(need)
         self._avj = Job(work, self)
@@ -584,10 +584,10 @@ class PeoplePage(Page):
     def _avatars_ready(self, *_):
         self._avj = None
         for i in range(self.lst.count()):
-            it = self.lst.item(i); fid = it.data(Qt.UserRole + 6)
-            if fid:
-                if os.path.exists(self.cartoon_file(fid)):
-                    it.setData(AVATAR_ROLE, round_pixmap(pixmap(self.cartoon_file(fid), f"c{fid}"), 120))
+            it = self.lst.item(i); fid = it.data(Qt.UserRole + 6); pid = it.data(Qt.UserRole)
+            if fid and pid > 0:
+                if os.path.exists(self.cartoon_file(pid, fid)):
+                    it.setData(AVATAR_ROLE, round_pixmap(pixmap(self.cartoon_file(pid, fid), f"p{pid}_{fid}"), 120))
                 elif fid in self._avfail:  # drawing failed: show the face itself rather than nothing
                     try:
                         it.setData(AVATAR_ROLE, round_pixmap(pixmap(face_crop_path(self.db, fid), f"f{fid}"), 120))

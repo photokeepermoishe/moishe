@@ -2,12 +2,15 @@ import numpy as np, cv2
 from pk import avatar
 
 
-def test_cartoon_made_and_different(tmp_path):
+def test_portrait_is_clean_and_different():
     rng = np.random.default_rng(0)
-    im = cv2.GaussianBlur((rng.random((200, 160, 3)) * 255).astype(np.uint8), (0, 0), 4)
-    src, out = str(tmp_path / "a.jpg"), str(tmp_path / "c.jpg")
-    cv2.imwrite(src, im)
-    avatar.make_cartoon(src, out)
-    c = cv2.imread(out)
-    assert c.shape[:2] == (240, 240)
-    assert abs(float(c.mean()) - float(cv2.resize(im, (240, 240)).mean())) >= 0 and not np.array_equal(c, cv2.resize(im, (240, 240)))
+    im = cv2.GaussianBlur((rng.random((300, 280, 3)) * 255).astype(np.uint8), (0, 0), 5)
+    out = avatar.portrait(im)
+    assert out.shape == (avatar.OUT, avatar.OUT, 3) and out.dtype == np.uint8
+    assert not np.array_equal(out, cv2.resize(im, (avatar.OUT, avatar.OUT)))
+
+
+def test_sharper_face_is_preferred():
+    rng = np.random.default_rng(1)
+    sharp = (rng.random((200, 200, 3)) * 255).astype(np.uint8)
+    assert avatar._sharpness(sharp) > avatar._sharpness(cv2.GaussianBlur(sharp, (0, 0), 6))
