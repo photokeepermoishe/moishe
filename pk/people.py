@@ -216,3 +216,12 @@ def merge_suggestions(db, limit=40):
 def say_not_same(db, a, b):
     a, b = sorted((a, b))
     db.q("INSERT OR IGNORE INTO not_same VALUES(?,?)", (a, b)); db.log("not-same", f"{a},{b}"); db.commit()
+
+
+def reset_faces(db):
+    """Throw away all face data (used when the face model changes: numbers from two models cannot be compared).
+    Includes the remembered look-alikes of named people, which would otherwise be compared against the wrong model."""
+    for t in ("faces", "people", "rejected", "seeds", "not_same"):
+        db.q(f"DELETE FROM {t}")
+    db.q("UPDATE photos SET stage=0")
+    db.commit()

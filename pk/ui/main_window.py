@@ -4,7 +4,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtCore import QSize
 from PySide6.QtGui import QPalette, QColor, QPixmap, QPainter, QIcon, QFont
 from PySide6.QtWidgets import QMainWindow, QWidget, QHBoxLayout, QListWidget, QListWidgetItem, QStackedWidget, QLabel, QVBoxLayout, QApplication
-from .. import export, review
+from .. import export, review, people
 from .common import confirm, info
 from ..paths import resource
 from .pages_a import ImportPage, ReviewPage, PeoplePage, LibraryPage, VISIBLE
@@ -286,9 +286,7 @@ class MainWindow(QMainWindow):
         old = self.db.get("engine")
         if old and old != name and self.db.one("SELECT 1 FROM faces LIMIT 1"):
             if confirm(self, "Face model changed", f"Face data was made with a different model ({old}). It must be rebuilt for {name}. Names you gave people will need re-entering; review decisions and collections are kept. Rebuild on the next scan?", "Rebuild"):
-                for t in ("faces", "people", "rejected"):
-                    self.db.q(f"DELETE FROM {t}")
-                self.db.q("UPDATE photos SET stage=0"); self.db.commit()
+                people.reset_faces(self.db)
         self.db.set("engine", name)
 
     def go(self, name):
