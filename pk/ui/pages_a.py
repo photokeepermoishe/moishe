@@ -80,7 +80,7 @@ class ImportPage(Page):
                 v = QLabel("0"); v.setObjectName("tilenum"); v.setStyleSheet(f"color: {color};"); c = QLabel(label); c.setObjectName("muted"); c.setWordWrap(True)
                 tl.addWidget(v); tl.addWidget(c); tiles.addWidget(t); self.tile[key] = v
             cl.addLayout(tiles)
-        self._copy_t = 0.0; self._copies = 0
+        self._copy_t = 0.0; self._copies = 0; self._live_done = 0; self._live_next = 0.0
         self.msg = QLabel("Add a folder, then press Scan. Progress appears here."); self.msg.setWordWrap(True); cl.addWidget(self.msg)
         self.cur = QLabel(""); self.cur.setObjectName("muted"); cl.addWidget(self.cur)
         l.addWidget(card)
@@ -184,14 +184,29 @@ class ImportPage(Page):
         self.tile["found"].setText(f"{sc.found:,}"); self.tile["done"].setText(f"{sc.done:,}"); self.tile["faces"].setText(f"{sc.faces:,}"); self.tile["bad"].setText(f"{sc.errors:,}")
         self.tile["copies"].setText(f"{self._copies:,}"); self.tile["unique"].setText(f"{max(sc.found - self._copies, 0):,}")
         self.tile["left"].setText(f"{max(total - sc.done, 0):,}" if total else "...")
+        self.live_sort(sc)
         if sc.phase == "finding":
             self.msg.setText(f"Step 1: counting the pictures in the folder... {sc.found:,} found so far."); self.cur.setText("")
         elif sc.phase == "analysing" and sc.total:
             el = max(time.time() - sc.started, 0.1); rate = sc.done / el
             left = (sc.total - sc.done) / rate if rate > 0 and sc.done else None
             eta = "" if left is None else (f" About {int(left // 60)} min {int(left % 60)} s left." if left >= 60 else f" About {int(left)} s left.")
-            self.msg.setText(f"Step 2: {sc.found:,} pictures in the folder, {self._copies:,} are copies. Scanned {sc.done:,}, still to scan {sc.total - sc.done:,}. Speed: {rate:.1f} photos per second.{eta} You can use other screens meanwhile.")
+            self.msg.setText(f"Step 2: {sc.found:,} pictures in the folder, {self._copies:,} are copies. Scanned {sc.done:,}, still to scan {sc.total - sc.done:,}. Speed: {rate:.1f} photos per second.{eta} Already sorted pictures appear in People while you wait.")
             self.cur.setText(f"Now: {sc.current}" if sc.current else "")
+
+    def live_sort(self, sc):
+        """While scanning: every so often sort what is already scanned, so People and Other pictures fill up straight away."""
+        now = time.time()
+        if sc.phase != "analysing" or sc.done < self._live_done + 10 or now < self._live_next:
+            return
+        try:
+            review.recompute(self.db); review.auto_sort(self.db); people.assign_pending(self.db)
+            for n in ("People", "Review", "Home"):
+                self.win.pages[n].refresh()
+        except Exception:
+            pass  # a busy moment; the next round (or the final sort) catches up
+        self._live_done = sc.done
+        self._live_next = time.time() + max(15.0, 3 * (time.time() - now))
 
     def on_progress(self, d, t):
         self.bar.setRange(0, max(t, 1)); self.bar.setValue(d)
@@ -202,7 +217,7 @@ class ImportPage(Page):
 
     def on_done(self, n):
         self.job = None
-        self._copy_t = 0.0; self.timer.stop(); self.tick()
+        self._copy_t = 0.0; self._live_done = 0; self._live_next = 0.0; self.timer.stop(); self.tick()
         stopped = self.scanner._cancel.is_set()
         self.set_chip("Stopped" if stopped else "Finished", "stop" if stopped else "ok")
         self.bar.setRange(0, 1); self.bar.setValue(0 if stopped else 1); self.pct.setText("" if stopped else "100%"); self.cur.setText("")
