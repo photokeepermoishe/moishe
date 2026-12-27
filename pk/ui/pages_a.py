@@ -514,6 +514,8 @@ class PeoplePage(Page):
             nphotos[r["pid"]] = r["n"]
         self._faces = nfaces
         need = []
+        if not hasattr(self, "_avfail"):
+            self._avfail = set()
         rows = []
         for p in self.db.all("SELECT id,name,profile_face FROM people ORDER BY name='' , name, id"):
             if not nfaces.get(p["id"]) and not p["name"]:
@@ -561,25 +563,36 @@ class PeoplePage(Page):
         db = self.db
 
         def work(prog):
-            from .. import avatar
+            try:
+                from .. import avatar
+            except Exception as e:
+                log_error(f"avatar module: {e}")
+                raise
             for k, fid in enumerate(need):
                 try:
                     avatar.make_cartoon(face_crop_path(db, fid), self.cartoon_file(fid))
-                except Exception:
-                    pass
+                except Exception as e:
+                    self._avfail.add(fid)
+                    log_error(f"avatar for face {fid}: {type(e).__name__}: {e}")
                 prog(k + 1, len(need))
             return len(need)
         self._avj = Job(work, self)
         self._avj.done.connect(self._avatars_ready)
-        self._avj.failed.connect(lambda m: setattr(self, "_avj", None))
+        self._avj.failed.connect(lambda m: (setattr(self, "_avj", None), log_error("avatars: " + m)))
         self._avj.start()
 
     def _avatars_ready(self, *_):
         self._avj = None
         for i in range(self.lst.count()):
             it = self.lst.item(i); fid = it.data(Qt.UserRole + 6)
-            if fid and os.path.exists(self.cartoon_file(fid)):
-                it.setData(AVATAR_ROLE, round_pixmap(pixmap(self.cartoon_file(fid), f"c{fid}"), 120))
+            if fid:
+                if os.path.exists(self.cartoon_file(fid)):
+                    it.setData(AVATAR_ROLE, round_pixmap(pixmap(self.cartoon_file(fid), f"c{fid}"), 120))
+                elif fid in self._avfail:  # drawing failed: show the face itself rather than nothing
+                    try:
+                        it.setData(AVATAR_ROLE, round_pixmap(pixmap(face_crop_path(self.db, fid), f"f{fid}"), 120))
+                    except Exception:
+                        pass
         self.lst.viewport().update()
         self.pick(self.lst.currentItem())
 

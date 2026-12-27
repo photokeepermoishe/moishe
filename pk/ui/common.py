@@ -33,6 +33,17 @@ class Job(QThread):
             self.failed.emit(f"{type(e).__name__}: {e}")
 
 
+def log_error(msg):
+    """Append a line to problems.log in the app data folder, so 'nothing shows' can be diagnosed."""
+    try:
+        import time as _t
+        from ..paths import data_dir
+        with open(data_dir() / "problems.log", "a", encoding="utf-8") as f:
+            f.write(_t.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
+    except Exception:
+        pass
+
+
 def preview_path(db, pid, side=1280):
     """Larger preview, made the first time it is needed and cached."""
     p = str(sub("previews") / f"{pid}.jpg")
