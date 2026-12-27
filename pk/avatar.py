@@ -60,7 +60,7 @@ def hi_crop(db, face_id, side=OUT, pad=0.55):
     return cv2.cvtColor(np.asarray(c), cv2.COLOR_RGB2BGR)
 
 
-def best_candidate(db, person_id, first_face, tries=8):
+def best_candidate(db, person_id, first_face, tries=5):
     """Sharpest and biggest face among the person's best photos."""
     ids = [first_face] if first_face else []
     for r in db.all("SELECT id FROM faces WHERE person_id=? AND state IN ('auto','confirmed') AND emb IS NOT NULL ORDER BY quality DESC LIMIT ?", (person_id, tries)):
