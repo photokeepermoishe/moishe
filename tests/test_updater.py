@@ -39,3 +39,9 @@ def test_digest_checked():
     assert updater.download("https://example/x", opener=lambda req, timeout=0: R(data), digest=good, tries=1)
     with pytest.raises(IOError):
         updater.download("https://example/x", opener=lambda req, timeout=0: R(data), digest="sha256:" + "0" * 64, tries=1)
+
+
+def test_installer_command_is_plain_argument_list():
+    cmd = updater.installer_command(r"C:\Temp\pk_update_x\PhotoKeeper-Setup.exe")
+    assert cmd[0].endswith("PhotoKeeper-Setup.exe") and "cmd" not in cmd[0].lower() and "/UPDATED=1" in cmd
+    assert not any('"' in c for c in cmd)  # embedded quotes were what broke the launch on Windows

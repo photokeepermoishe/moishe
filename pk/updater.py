@@ -77,15 +77,14 @@ def log(msg):
         pass
 
 
+def installer_command(path):
+    return [path, "/SILENT", "/CLOSEAPPLICATIONS", "/UPDATED=1"]
+
+
 def run_installer(path):
-    """Start the installer so it is NOT a child of this app (the installer closes Photo Keeper, and must survive that).
-    Returns the process; raises OSError if Windows refuses to start it."""
-    if os.name == "nt":
-        # 'start' via cmd makes the installer's parent a short-lived cmd.exe instead of us.
-        flags = 0x00000008 | 0x00000200 | 0x08000000  # DETACHED_PROCESS | NEW_PROCESS_GROUP | NO_WINDOW
-        cmd = f'start "" "{path}" /SILENT /CLOSEAPPLICATIONS /UPDATED=1'
-        p = subprocess.Popen(["cmd.exe", "/c", cmd], creationflags=flags, close_fds=True)
-    else:
-        p = subprocess.Popen([path, "/SILENT", "/CLOSEAPPLICATIONS", "/UPDATED=1"], close_fds=True)
-    log(f"installer launched from {path} (launcher pid {p.pid})")
+    """Start the installer directly and detached from this app. (The installer itself ends Photo Keeper without taking its own
+    process down, see installer.iss.) Raises OSError if Windows refuses to start it."""
+    flags = (0x00000008 | 0x00000200) if os.name == "nt" else 0  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    p = subprocess.Popen(installer_command(path), creationflags=flags, close_fds=True)
+    log(f"installer launched from {path} (pid {p.pid})")
     return p
