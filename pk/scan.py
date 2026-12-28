@@ -105,11 +105,25 @@ class Scanner:
                 for f in self.engine.detect(bgr):
                     emb = self.engine.embed(bgr, f)
                     q = F.face_quality(bgr, f)
-                    fl.append((f.x * scale, f.y * scale, f.w * scale, f.h * scale, f.score, q, F.emb_to_blob(emb)))
+                    fl.append((f.x * scale, f.y * scale, f.w * scale, f.h * scale, f.score, q, F.emb_to_blob(emb), self.crop_bytes(im, f)))
             result["faces"] = fl
             return pid, result, None
         except Exception as e:  # unreadable file: record and continue
             return pid, None, f"{type(e).__name__}: {e}"
+
+    @staticmethod
+    def crop_bytes(im, f, side=160, pad=0.35):
+        """The small face picture shown in People, cut now while the photo is already open (saves re-opening it later)."""
+        try:
+            import io
+            x0, y0 = f.x - f.w * pad, f.y - f.h * pad
+            x1, y1 = f.x + f.w * (1 + pad), f.y + f.h * (1 + pad)
+            c = im.crop((max(0, int(x0)), max(0, int(y0)), min(im.width, int(x1)), min(im.height, int(y1)))).convert("RGB")
+            c.thumbnail((side, side))
+            b = io.BytesIO(); c.save(b, "JPEG", quality=88)
+            return b.getvalue()
+        except Exception:
+            return None
 
     def store(self, pid, r, err):
         db = self.db
@@ -119,8 +133,14 @@ class Scanner:
             db.q("""UPDATE photos SET sha256=?,dhash=?,width=?,height=?,taken=?,sharp=?,kind=?,has_exif=?,nfaces=?,stage=?,error=NULL WHERE id=?""",
                  (r["sha"], r["dh"], r["w"], r["h"], r["taken"], r["sharp"], r["kind"], r["exif"], len(r["faces"]), STAGE_DONE, pid))
             db.q("DELETE FROM faces WHERE photo_id=? AND state='auto'", (pid,))
-            for (x, y, w, h, s, q, blob) in r["faces"]:
-                db.q("INSERT INTO faces(photo_id,x,y,w,h,score,quality,emb) VALUES(?,?,?,?,?,?,?,?)", (pid, x, y, w, h, s, q, blob))
+            for (x, y, w, h, s, q, blob, crop) in r["faces"]:
+                cur = db.q("INSERT INTO faces(photo_id,x,y,w,h,score,quality,emb) VALUES(?,?,?,?,?,?,?,?)", (pid, x, y, w, h, s, q, blob))
+                if crop:
+                    try:
+                        with open(sub("faces") / f"{cur.lastrowid}.jpg", "wb") as fh:
+                            fh.write(crop)
+                    except OSError:
+                        pass
         db.commit()
 
     def run(self, roots):

@@ -257,3 +257,13 @@ def test_auto_sort_faces_only(db, library, tmp_path):
     assert review.auto_sort(db) == dict(included=0, copies=0, other=0)  # nothing left undecided, so running again changes nothing
     plan = export.build_plan(db, str(tmp_path / "out"), "copy", None, False, False, True)
     assert plan["folders"].get("Other pictures", 0) == db.one("SELECT COUNT(*) c FROM photos WHERE decision='other'")["c"]
+
+
+def test_face_pictures_saved_during_scan(db, library):
+    from conftest import FakeEngine
+    from pk import scan
+    from pk.paths import sub
+    db.q("INSERT OR IGNORE INTO roots(path) VALUES(?)", (library,)); db.commit()
+    scan.Scanner(db, FakeEngine()).run([library])
+    ids = [r["id"] for r in db.all("SELECT id FROM faces")]
+    assert ids and all((sub("faces") / f"{i}.jpg").exists() for i in ids)

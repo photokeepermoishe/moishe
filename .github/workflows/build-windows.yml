@@ -11,6 +11,20 @@ jobs:
         with: { python-version: "3.12" }
       - run: pip install -r requirements-dev.txt
       - run: python tools/fetch_models.py
+      - name: Speed measurements with the real face model (only on step3 branches; results are in this log)
+        if: startsWith(github.ref_name, 'step3')
+        shell: pwsh
+        continue-on-error: true
+        env: { QT_QPA_PLATFORM: offscreen }
+        run: |
+          git fetch origin main
+          git worktree add ../base origin/main
+          New-Item -ItemType Directory -Force ../base/tools | Out-Null
+          Copy-Item tools/benchmark.py ../base/tools/benchmark.py
+          Copy-Item -Recurse models ../base/models
+          Write-Host "=== BEFORE (current release code), 4 workers ==="
+          Push-Location ../base; python tools/benchmark.py --photos 80 --engine real --workers 4; Pop-Location
+          foreach ($n in 2,4,6) { Write-Host "=== AFTER (this branch), $n workers ==="; python tools/benchmark.py --photos 80 --engine real --workers $n }
       - name: Stamp build number
         shell: pwsh
         run: Set-Content pk/_build.py "BUILD = $env:GITHUB_RUN_NUMBER"

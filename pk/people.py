@@ -43,9 +43,12 @@ def assign_pending(db):
     people = {r["id"]: r for r in db.all("SELECT id,name FROM people")}
     cache = {pid: _exemplars(db, pid) for pid in people}
     n = 0
+    rejected = {}
+    for r in db.all("SELECT face_id,person_id FROM rejected"):
+        rejected.setdefault(r["face_id"], set()).add(r["person_id"])
     for f in pending:
         e = blob_to_emb(f["emb"])
-        rej = {r["person_id"] for r in db.all("SELECT person_id FROM rejected WHERE face_id=?", (f["id"],))}
+        rej = rejected.get(f["id"], ())
         best, best_s = None, -1.0
         for pid, (ex, has_conf) in cache.items():
             if ex is None or pid in rej:

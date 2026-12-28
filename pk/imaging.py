@@ -54,7 +54,7 @@ def load(path, max_side=1600):
         else:
             im = im.convert("RGB")
     if max(im.size) > max_side:
-        im.thumbnail((max_side, max_side), Image.LANCZOS)
+        im.thumbnail((max_side, max_side), Image.HAMMING, reducing_gap=2.0)
     return im, size, info, exif
 
 
@@ -155,6 +155,6 @@ def has_camera_exif(exif):
 
 def save_thumb(im, dest, side=256):
     t = im.copy()
-    t.thumbnail((side, side), Image.LANCZOS)
+    t.thumbnail((side, side), Image.HAMMING, reducing_gap=2.0)
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     t.save(dest, "JPEG", quality=82)
