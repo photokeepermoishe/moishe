@@ -129,11 +129,39 @@ class PhotoModel(QAbstractListModel):
 
 
 class FaceModel(PhotoModel):
+    """Face pictures. Never opens a photo while the screen is drawing: missing pictures are made in the background."""
+    def __init__(self, db, parent=None):
+        super().__init__(db, parent)
+        self.asked = set(); self.job = None
+
+    def set_ids(self, ids):
+        super().set_ids(ids)
+        self.asked = set()
+
     def info(self, fid):
         i = self.cache.get(fid)
         if i is None:
             i = self.cache[fid] = self.db.one("SELECT f.state,f.quality,f.sim,p.path FROM faces f JOIN photos p ON p.id=f.photo_id WHERE f.id=?", (fid,))
         return i
+
+    def ask(self):
+        if self.job is not None:
+            return
+        todo = [f for f in self.ids if f not in self.asked and not os.path.exists(str(sub("faces") / f"{f}.jpg"))]
+        if not todo:
+            return
+        self.asked.update(todo)
+        from .. import facecrops
+        db = self.db
+        self.job = Job(lambda prog: facecrops.make_for(db, todo), self)
+        self.job.done.connect(self._made); self.job.failed.connect(lambda m: self._made([]))
+        self.job.start()
+
+    def _made(self, made):
+        self.job = None
+        if self.ids:
+            self.dataChanged.emit(self.index(0), self.index(len(self.ids) - 1), [Qt.DecorationRole])
+        self.ask()
 
     def data(self, idx, role):
         if not idx.isValid():
@@ -143,10 +171,11 @@ class FaceModel(PhotoModel):
             return fid
         i = self.info(fid)
         if role == Qt.DecorationRole:
-            try:
-                return QIcon(pixmap(face_crop_path(self.db, fid), f"f{fid}"))
-            except Exception:
-                return QIcon(pixmap("", "none"))
+            path = str(sub("faces") / f"{fid}.jpg")
+            if os.path.exists(path):
+                return QIcon(pixmap(path, f"f{fid}"))
+            self.ask()
+            return QIcon(pixmap("", "none"))
         if role == BADGE_ROLE:
             return [({"auto": "Suggested", "confirmed": "Confirmed", "uncertain": "Check", "unclear": "Unclear"}.get(i["state"], i["state"]),
                      {"confirmed": "good", "uncertain": "alert", "unclear": "bad"}.get(i["state"], "info"))]

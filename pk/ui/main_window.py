@@ -170,6 +170,7 @@ class MainWindow(QMainWindow):
             backup.make_daily(self.db)
         except Exception as e:
             log_error(f"daily backup: {e}")
+        QTimer.singleShot(1500, self.prepare_faces)
         review.auto_sort(self.db)  # older catalogs: sort anything still undecided
         ids = export.recover_interrupted(self.db)
         if ids:
@@ -315,6 +316,16 @@ class MainWindow(QMainWindow):
             if confirm(self, "Face model changed", f"Face data was made with a different model ({old}). It must be rebuilt for {name}. Names you gave people will need re-entering; review decisions and collections are kept. Rebuild on the next scan?", "Rebuild"):
                 people.reset_faces(self.db)
         self.db.set("engine", name)
+
+    def prepare_faces(self):
+        """Older catalogs lack some small face pictures. Make them quietly in the background so no screen has to wait."""
+        from .common import Job
+        from .. import facecrops
+        db = self.db
+        self._crop_job = Job(lambda prog: len(facecrops.make_for(db, facecrops.missing(db))), self)
+        self._crop_job.done.connect(lambda n: n and self.refresh_all())
+        self._crop_job.failed.connect(lambda m: log_error("face pictures: " + m))
+        self._crop_job.start()
 
     def go(self, name):
         """Open any screen. The menu highlights the entry it belongs to."""

@@ -129,3 +129,24 @@ def test_four_menu_entries_and_sub_screens(qapp, db, library):
     assert w.progress.isHidden()
     lib = w.pages["Library"]; lib.refresh()
     assert lib.months.count() >= 1
+
+
+def test_missing_face_pictures_are_made_in_background(qapp, db, library):
+    import glob, time
+    from pk.ui.common import FaceModel
+    from pk.paths import sub
+    from pk import scan, review, people
+    from conftest import FakeEngine
+    db.q("INSERT OR IGNORE INTO roots(path) VALUES(?)", (library,)); db.commit()
+    scan.Scanner(db, FakeEngine()).run([library]); review.recompute(db); review.auto_sort(db); people.assign_pending(db)
+    for f in glob.glob(str(sub("faces") / "*.jpg")):
+        os.remove(f)  # like a catalog made by an older version
+    ids = [r["id"] for r in db.all("SELECT id FROM faces LIMIT 10")]
+    m = FaceModel(db); m.set_ids(ids)
+    t = time.time(); m.data(m.index(0), Qt.DecorationRole)
+    assert time.time() - t < 0.2  # drawing never opens a photo
+    for _ in range(100):
+        qapp.processEvents(); time.sleep(0.05)
+        if all(os.path.exists(str(sub("faces") / f"{i}.jpg")) for i in ids):
+            break
+    assert all(os.path.exists(str(sub("faces") / f"{i}.jpg")) for i in ids)
