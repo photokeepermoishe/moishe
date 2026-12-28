@@ -27,9 +27,12 @@ def walk(root, excluded_dirs):
 
 
 class Scanner:
-    def __init__(self, db, engine=None, on_progress=None, workers=4):
+    def __init__(self, db, engine=None, on_progress=None, workers=None, rest=None):
         self.db, self.engine, self.on_progress = db, engine, on_progress or (lambda *a: None)
-        self.workers = workers
+        from . import gentle
+        prof = gentle.profile(db)
+        self.workers = workers if workers is not None else prof['workers']
+        self.rest = rest if rest is not None else prof['rest']  # pause after each photo, as a share of the time it took
         self._run = threading.Event()
         self._run.set()
         self._cancel = threading.Event()
@@ -111,6 +114,13 @@ class Scanner:
         except Exception as e:  # unreadable file: record and continue
             return pid, None, f"{type(e).__name__}: {e}"
 
+    def analyze_rested(self, pid):
+        t = time.time()
+        r = self.analyze_one(pid)
+        if self.rest > 0:
+            time.sleep(min((time.time() - t) * self.rest, 2.0))  # let the computer breathe
+        return r
+
     @staticmethod
     def crop_bytes(im, f, side=160, pad=0.35):
         """The small face picture shown in People, cut now while the photo is already open (saves re-opening it later)."""
@@ -167,7 +177,7 @@ class Scanner:
                     except StopIteration:
                         exhausted = True
                         break
-                    pending.add(ex.submit(self.analyze_one, pid))
+                    pending.add(ex.submit(self.analyze_rested, pid))
                 if not pending:
                     continue
                 fin, pending = wait(pending, timeout=0.2, return_when=FIRST_COMPLETED)

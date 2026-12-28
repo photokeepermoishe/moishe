@@ -267,3 +267,17 @@ def test_face_pictures_saved_during_scan(db, library):
     scan.Scanner(db, FakeEngine()).run([library])
     ids = [r["id"] for r in db.all("SELECT id FROM faces")]
     assert ids and all((sub("faces") / f"{i}.jpg").exists() for i in ids)
+
+
+def test_gentle_scan_uses_one_worker_and_rests(db, library):
+    from conftest import FakeEngine
+    from pk import scan, gentle
+    sc = scan.Scanner(db, FakeEngine())
+    assert sc.workers == 1 and sc.rest > 0  # the default is the gentle profile
+    db.set("scan_speed", "fast")
+    sc = scan.Scanner(db, FakeEngine())
+    assert sc.workers == 4 and sc.rest == 0
+    gentle.limit_threads(1)  # must not break anything when onnxruntime is missing or present
+    db.q("INSERT OR IGNORE INTO roots(path) VALUES(?)", (library,)); db.commit()
+    db.set("scan_speed", "gentle")
+    assert scan.Scanner(db, FakeEngine()).run([library]) > 0

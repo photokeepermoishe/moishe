@@ -150,6 +150,9 @@ class ImportPage(Page):
         if hasattr(self.win.engine, "set_quality"):
             self.win.engine.set_quality(self.db.get("scan_quality", "balanced"))
         self.scanner = scan.Scanner(self.db, self.win.engine)
+        from .. import gentle
+        if self.db.get("scan_speed", gentle.DEFAULT) != "fast":
+            gentle.lower_priority(True)  # the scan runs below normal priority; the window stays responsive
 
         def work(progress):
             self.scanner.on_progress = lambda d, t, c="": progress(d, t)
@@ -211,13 +214,15 @@ class ImportPage(Page):
         self._livej.done.connect(self._live_done_cb)
         self._livej.failed.connect(lambda m: self._live_done_cb(None))
         self._live_done = sc.done
-        self._live_next = now + 15.0
+        from .. import gentle
+        self._every = gentle.profile(self.db)["live_every"]
+        self._live_next = now + self._every
         self._livej.start()
 
     def _live_done_cb(self, took):
         self._livej = None
         if took:
-            self._live_next = time.time() + max(15.0, 3 * took)
+            self._live_next = time.time() + max(getattr(self, "_every", 15.0), 3 * took)
         from .main_window import NAMES
         w = self.win
         cur = getattr(w, "current", "Library")
@@ -248,12 +253,16 @@ class ImportPage(Page):
             people.assign_pending(self.db)
             self.msg.setText(self.msg.text() + f" Result: {r['included']} pictures with faces went to People, {r['other']} without faces went to Other pictures, {r['copies']} copies were left out (the original stays).")
         self.refresh(); self.win.refresh_all()
+        from .. import gentle
+        gentle.lower_priority(False)
         self.win.show_progress("", 0, 0)
         if not stopped and n:
             self.win.go("Library")
 
     def on_failed(self, m):
         self.job = None
+        from .. import gentle
+        gentle.lower_priority(False)
         self.win.show_progress("", 0, 0)
         self.timer.stop(); self.set_chip("Problem", "stop"); self.bar.setRange(0, 1); self.bar.setValue(0)
         error(self, "Scan stopped", m + "\n\nYour saved work is unchanged. You can scan again.")

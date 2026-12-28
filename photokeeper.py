@@ -49,6 +49,8 @@ def main():
         except Exception:
             pass
     db = DB(data_dir() / "catalog.db")
+    from pk import gentle
+    gentle.limit_threads(gentle.profile(db)["threads"])  # before the face model loads; keeps an older computer smooth
     engine, note = faces.load_engine()
     w = MainWindow(db, engine, note)
     w.show()
