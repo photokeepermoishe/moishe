@@ -554,7 +554,7 @@ class PeoplePage(Page):
     @staticmethod
     def cartoon_file(pid, fid):
         from ..paths import sub
-        return str(sub("faces") / f"portrait_{pid}_{fid}.jpg")
+        return str(sub("faces") / f"face_{pid}_{fid}.jpg")
 
     def make_avatars(self, need):
         """Draw the cartoon profile pictures in the background so the screen never freezes."""

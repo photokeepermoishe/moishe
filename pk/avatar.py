@@ -47,7 +47,7 @@ def portrait(bgr, size=OUT):
     return (base.astype(np.float32) * v).clip(0, 255).astype(np.uint8)
 
 
-def hi_crop(db, face_id, side=OUT, pad=0.55):
+def hi_crop(db, face_id, side=OUT, pad=0.10):
     """The face cut from the original photo at full detail."""
     from . import imaging
     r = db.one("SELECT f.x,f.y,f.w,f.h,p.path FROM faces f JOIN photos p ON p.id=f.photo_id WHERE f.id=?", (face_id,))
@@ -58,6 +58,21 @@ def hi_crop(db, face_id, side=OUT, pad=0.55):
     box = (int(max(0, cx - half)), int(max(0, cy - half)), int(min(im.width, cx + half)), int(min(im.height, cy + half)))
     c = im.crop(box).convert("RGB")
     return cv2.cvtColor(np.asarray(c), cv2.COLOR_RGB2BGR)
+
+
+BACKGROUNDS = [(224, 196, 140), (150, 205, 190), (190, 170, 235), (140, 175, 245), (150, 150, 240), (225, 190, 170), (170, 215, 150), (200, 200, 120)]
+
+
+def face_only(img, key=0):
+    """Keep only the face: an oval cut-out on a plain soft colour (no hair-line background, hats, people or rooms)."""
+    size = img.shape[0]
+    mask = np.zeros((size, size), np.float32)
+    cv2.ellipse(mask, (size // 2, int(size * 0.50)), (int(size * 0.36), int(size * 0.44)), 0, 0, 360, 1.0, -1)
+    mask = cv2.GaussianBlur(mask, (0, 0), size * 0.012)[..., None]
+    b, g, r = BACKGROUNDS[key % len(BACKGROUNDS)]
+    yy = np.linspace(1.0, 0.82, size, dtype=np.float32)[:, None, None]
+    bg = (np.array([b, g, r], np.float32)[None, None, :] * yy) * np.ones((size, size, 1), np.float32)
+    return (img.astype(np.float32) * mask + bg * (1 - mask)).clip(0, 255).astype(np.uint8)
 
 
 def best_candidate(db, person_id, first_face, tries=5):
@@ -81,4 +96,4 @@ def best_candidate(db, person_id, first_face, tries=5):
 
 
 def make_portrait(db, person_id, first_face, out_path):
-    cv2.imwrite(out_path, portrait(best_candidate(db, person_id, first_face)), [cv2.IMWRITE_JPEG_QUALITY, 94])
+    cv2.imwrite(out_path, face_only(portrait(best_candidate(db, person_id, first_face)), person_id), [cv2.IMWRITE_JPEG_QUALITY, 94])
