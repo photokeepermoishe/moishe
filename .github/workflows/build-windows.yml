@@ -21,10 +21,11 @@ jobs:
           git worktree add ../base origin/main
           New-Item -ItemType Directory -Force ../base/tools | Out-Null
           Copy-Item tools/benchmark.py ../base/tools/benchmark.py
-          Copy-Item -Recurse models ../base/models
+          New-Item -ItemType Directory -Force ../base/models | Out-Null
+          Copy-Item -Recurse -Force models/* ../base/models/
           Write-Host "=== BEFORE (current release code), 4 workers ==="
           Push-Location ../base; python tools/benchmark.py --photos 80 --engine real --workers 4; Pop-Location
-          foreach ($n in 2,4,6) { Write-Host "=== AFTER (this branch), $n workers ==="; python tools/benchmark.py --photos 80 --engine real --workers $n }
+          foreach ($n in 4) { Write-Host "=== AFTER (this branch), $n workers ==="; python tools/benchmark.py --photos 80 --engine real --workers $n }
       - name: Stamp build number
         shell: pwsh
         run: Set-Content pk/_build.py "BUILD = $env:GITHUB_RUN_NUMBER"
