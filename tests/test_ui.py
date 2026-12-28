@@ -113,3 +113,19 @@ def test_settings_backup_card(qapp, db, library):
     page.backup_now()
     assert page.bk_list.count() >= 1 and page.bk_list.currentData()
     assert len(backup.listing()) >= 1
+
+
+def test_four_menu_entries_and_sub_screens(qapp, db, library):
+    from pk.ui.main_window import MainWindow, MAIN, PARENT, NAMES
+    w = MainWindow(db, None)
+    assert w.side.count() == 4 and MAIN == ["Library", "People", "Vision boards", "Settings"]
+    for name in NAMES:  # every screen can still be opened, nothing was lost
+        w.go(name)
+        assert w.current == name
+        assert MAIN[w.side.currentRow()] == PARENT.get(name, name)
+    w.show_progress("Scanning: 5 of 10", 5, 10)
+    assert not w.progress.isHidden()
+    w.show_progress("", 0, 0)
+    assert w.progress.isHidden()
+    lib = w.pages["Library"]; lib.refresh()
+    assert lib.months.count() >= 1

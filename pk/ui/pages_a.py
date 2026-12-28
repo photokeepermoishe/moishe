@@ -181,6 +181,7 @@ class ImportPage(Page):
             self._copy_t = time.time()
             r = self.db.one("SELECT COALESCE(SUM(n-1),0) c FROM (SELECT COUNT(*) n FROM photos WHERE sha256 IS NOT NULL AND missing=0 GROUP BY sha256 HAVING n>1)")
             self._copies = int(r["c"] or 0)
+        self.win.show_progress(f"Scanning: {sc.done:,} of {max(total, sc.found):,}" if total else f"Counting pictures: {sc.found:,}", sc.done, total)
         self.tile["found"].setText(f"{sc.found:,}"); self.tile["done"].setText(f"{sc.done:,}"); self.tile["faces"].setText(f"{sc.faces:,}"); self.tile["bad"].setText(f"{sc.errors:,}")
         self.tile["copies"].setText(f"{self._copies:,}"); self.tile["unique"].setText(f"{max(sc.found - self._copies, 0):,}")
         self.tile["left"].setText(f"{max(total - sc.done, 0):,}" if total else "...")
@@ -219,7 +220,7 @@ class ImportPage(Page):
             self._live_next = time.time() + max(15.0, 3 * took)
         from .main_window import NAMES
         w = self.win
-        cur = NAMES[w.side.currentRow()]
+        cur = getattr(w, "current", "Library")
         pp = w.pages["People"]
         w.dirty = set(NAMES) - {"Import"}
         # redraw only the page being looked at, and never under someone who is merging or looking at one person
@@ -247,11 +248,13 @@ class ImportPage(Page):
             people.assign_pending(self.db)
             self.msg.setText(self.msg.text() + f" Result: {r['included']} pictures with faces went to People, {r['other']} without faces went to Other pictures, {r['copies']} copies were left out (the original stays).")
         self.refresh(); self.win.refresh_all()
+        self.win.show_progress("", 0, 0)
         if not stopped and n:
-            self.win.go("Home")
+            self.win.go("Library")
 
     def on_failed(self, m):
         self.job = None
+        self.win.show_progress("", 0, 0)
         self.timer.stop(); self.set_chip("Problem", "stop"); self.bar.setRange(0, 1); self.bar.setValue(0)
         error(self, "Scan stopped", m + "\n\nYour saved work is unchanged. You can scan again.")
         self.refresh()
@@ -343,7 +346,7 @@ class ReviewPage(Page):
         self.model.set_ids(ids)
         self.count.setText(f"{len(ids)} photos")
         total = self.db.one(f"SELECT COUNT(*) c FROM photos p WHERE {VISIBLE}")["c"]
-        self.empty.setText("" if ids else ("No photos yet. Choose a folder and scan it first." if not total else "Nothing here. Try another view."))
+        self.empty.setText("" if ids else ("No photos yet. Press Add photos at the top." if not total else "Nothing here. Try another view."))
         self.empty.setVisible(not ids)
         n = self.db.one(f"SELECT COUNT(*) c FROM photos p WHERE {VISIBLE} AND p.decision IS NULL AND p.id NOT IN (SELECT photo_id FROM flags)")["c"]
         self.all_ok.setText(f"Include all {n} photos with no flags"); self.all_ok.setEnabled(n > 0)
@@ -750,7 +753,16 @@ class LibraryPage(Page):
         self._building = True  # filters fire signals while being built
         self.model = PhotoModel(self.db)
         l = QVBoxLayout(self)
-        l.addWidget(heading("Library", "Browse by person, date, folder, collection and status. Search by a person's name, file name or folder."))
+        l.addWidget(heading("Photos", "All your pictures. Pick a month on the left, or search by a person's name, file name or folder."))
+        top = QHBoxLayout()
+        self.add_b = btn("Add photos", lambda: self.win.pages["Home"].choose_and_scan(), True); self.add_b.setObjectName("bigbtn"); top.addWidget(self.add_b)
+        top.addWidget(btn("Save photos", lambda: self.win.go("Export")))
+        top.addWidget(btn("Other pictures (no faces)", lambda: self.win.go("Review")))
+        top.addStretch(1); l.addLayout(top)
+        self.next = QFrame(); self.next.setObjectName("nextcard"); nl = QHBoxLayout(self.next)
+        self.next_t = QLabel(""); self.next_t.setWordWrap(True); nl.addWidget(self.next_t, 1)
+        self.next_b = btn("", lambda: self._next_action()); nl.addWidget(self.next_b); l.addWidget(self.next)
+        self._next_action = lambda: None
         f = QHBoxLayout()
         self.q = QLineEdit(); self.q.setPlaceholderText("Search"); self.q.setClearButtonEnabled(True); self.q.setAccessibleName("Search")
         self.q.returnPressed.connect(self.load)
@@ -770,6 +782,9 @@ class LibraryPage(Page):
         cr.addWidget(btn("New collection...", self.new_col)); cr.addWidget(btn("Rename collection", self.rename_col)); cr.addWidget(btn("Delete collection", self.del_col))
         l.addLayout(cr)
         sp = QSplitter()
+        self.months = QListWidget(); self.months.setObjectName("peoplelist"); self.months.setAccessibleName("Months"); self.months.setMaximumWidth(210)
+        self.months.currentRowChanged.connect(self.pick_month)
+        sp.addWidget(self.months)
         self.grid = make_grid(self.model)
         self.grid.selectionModel().selectionChanged.connect(self.on_select)
         sp.addWidget(self.grid)
@@ -785,7 +800,7 @@ class LibraryPage(Page):
         self.board_sel = btn("Make a vision board from selected", lambda: self.board(True), True)
         self.board_all = btn("Make a vision board from all shown", lambda: self.board(False))
         sl.addWidget(self.board_sel); sl.addWidget(self.board_all)
-        sp.addWidget(side); sp.setStretchFactor(0, 3); sp.setStretchFactor(1, 2)
+        sp.addWidget(side); sp.setStretchFactor(0, 0); sp.setStretchFactor(1, 4); sp.setStretchFactor(2, 2)
         l.addWidget(sp, 1)
         self.empty = empty_state("")
         l.addWidget(self.empty)
@@ -814,7 +829,57 @@ class LibraryPage(Page):
         for c in (self.person, self.date, self.folder, self.add_c):
             c.blockSignals(False)
         self._building = False
+        self.fill_months()
+        self.fill_next()
         self.load()
+
+    MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+    def fill_months(self):
+        want = self.date.currentData()
+        self.months.blockSignals(True); self.months.clear()
+        total = self.db.one(f"SELECT COUNT(*) c FROM photos p WHERE {VISIBLE}")["c"]
+        it = QListWidgetItem(f"All photos  ({total:,})"); it.setData(Qt.UserRole, None); self.months.addItem(it)
+        for r in self.db.all(f"SELECT substr(taken,1,7) m, COUNT(*) n FROM photos p WHERE {VISIBLE} AND taken IS NOT NULL GROUP BY m ORDER BY m DESC"):
+            try:
+                y, m = r["m"].split("-"); label = f"{self.MONTHS[int(m) - 1]} {y}"
+            except Exception:
+                label = r["m"]
+            it = QListWidgetItem(f"{label}  ({r['n']:,})"); it.setData(Qt.UserRole, r["m"]); self.months.addItem(it)
+        nd = self.db.one(f"SELECT COUNT(*) c FROM photos p WHERE {VISIBLE} AND taken IS NULL")["c"]
+        if nd:
+            it = QListWidgetItem(f"No date  ({nd:,})"); it.setData(Qt.UserRole, "none"); self.months.addItem(it)
+        row = 0
+        for i in range(self.months.count()):
+            if self.months.item(i).data(Qt.UserRole) == want:
+                row = i; break
+        self.months.setCurrentRow(row)
+        self.months.blockSignals(False)
+
+    def pick_month(self, row):
+        if self._building or row < 0:
+            return
+        key = self.months.item(row).data(Qt.UserRole)
+        i = self.date.findData(key)
+        if key == "none" and i < 0:
+            self.date.addItem("No date", "none"); i = self.date.findData("none")
+        self.date.setCurrentIndex(max(0, i))  # fires load()
+
+    def fill_next(self):
+        total = self.db.one(f"SELECT COUNT(*) c FROM photos p WHERE {VISIBLE}")["c"]
+        unnamed = self.db.one("SELECT COUNT(DISTINCT pe.id) c FROM people pe JOIN faces f ON f.person_id=pe.id JOIN photos p ON p.id=f.photo_id "
+                              f"WHERE pe.name='' AND f.state IN ('auto','confirmed') AND p.decision='include' AND {VISIBLE}")["c"]
+        unsure = self.db.one(f"SELECT COUNT(*) c FROM faces f JOIN photos p ON p.id=f.photo_id WHERE f.state='uncertain' AND p.decision='include' AND {VISIBLE}")["c"]
+        if not total:
+            self.next_t.setText("<b>Start here.</b> Add the folder with your pictures. The app finds the faces and sorts them for you."); self.next_b.setText("Add photos")
+            self._next_action = lambda: self.win.pages["Home"].choose_and_scan()
+        elif unsure:
+            self.next_t.setText(f"<b>{unsure:,} faces need a quick Yes or No.</b> The app is not sure it got them right."); self.next_b.setText("Answer now")
+            self._next_action = lambda: self.win.pages["People"].quick()
+        elif unnamed:
+            self.next_t.setText(f"<b>{unnamed:,} people are waiting for a name.</b> It takes a few seconds each."); self.next_b.setText("Name people")
+            self._next_action = lambda: self.win.pages["People"].quick()
+        self.next.setVisible(not total or bool(unsure) or bool(unnamed))
 
     def where(self):
         w, a, join = [VISIBLE], [], ""
@@ -824,7 +889,9 @@ class LibraryPage(Page):
             a += [f"%{t}%", f"%{t}%"]
         if self.person.currentData():
             w.append("p.id IN (SELECT f.photo_id FROM faces f WHERE f.person_id=? AND f.state IN ('auto','confirmed'))"); a.append(self.person.currentData())
-        if self.date.currentData():
+        if self.date.currentData() == "none":
+            w.append("p.taken IS NULL")
+        elif self.date.currentData():
             w.append("p.taken LIKE ?"); a.append(self.date.currentData() + "%")
         fd = self.folder.currentData()
         if fd and fd[0] == "dir":
@@ -842,7 +909,7 @@ class LibraryPage(Page):
         if self._building:
             return
         w, a = self.where()
-        ids = [r["id"] for r in self.db.all(f"SELECT p.id FROM photos p WHERE {w} ORDER BY p.taken, p.path", a)]
+        ids = [r["id"] for r in self.db.all(f"SELECT p.id FROM photos p WHERE {w} ORDER BY p.taken IS NULL, p.taken DESC, p.path", a)]
         self.model.set_ids(ids)
         self.count.setText(f"{len(ids)} photos")
         total = self.db.one(f"SELECT COUNT(*) c FROM photos p WHERE {VISIBLE}")["c"]

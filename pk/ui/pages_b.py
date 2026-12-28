@@ -272,6 +272,10 @@ class SettingsPage(Page):
         super().__init__(win)
         l = QVBoxLayout(self)
         l.addWidget(heading("Settings", "You normally do not need to change anything here. Your photos are never changed."))
+        links = QHBoxLayout()
+        links.addWidget(btn("Privacy and your data", lambda: self.win.go("Privacy")))
+        links.addWidget(btn("Help: how to use the app", lambda: self.win.go("Help")))
+        links.addStretch(1); l.addLayout(links)
         self.combos = {}
         self.adv = QWidget(); al = QVBoxLayout(self.adv); al.setContentsMargins(0, 0, 0, 0)
         for key, title, hint, opts, default in (

@@ -3,7 +3,7 @@ import os, sys, time
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtCore import QSize
 from PySide6.QtGui import QPalette, QColor, QPixmap, QPainter, QIcon, QFont
-from PySide6.QtWidgets import QMainWindow, QWidget, QHBoxLayout, QListWidget, QListWidgetItem, QStackedWidget, QLabel, QVBoxLayout, QApplication
+from PySide6.QtWidgets import QMainWindow, QWidget, QHBoxLayout, QListWidget, QListWidgetItem, QStackedWidget, QLabel, QVBoxLayout, QApplication, QPushButton, QProgressBar
 from .. import export, review, people
 from .common import confirm, info, log_error
 from ..paths import resource
@@ -12,11 +12,14 @@ from .pages_b import ExportPage, PrivacyPage, SettingsPage, HelpPage, HomePage
 from .board_editor import BoardsPage
 
 NAMES = ["Home", "Import", "Review", "People", "Library", "Export", "Vision boards", "Settings", "Privacy", "Help"]
-LABELS = {"Home": "Home", "Import": "Add photos", "Review": "Other pictures", "People": "People", "Library": "All photos", "Export": "Save photos",
-          "Vision boards": "Vision boards", "Settings": "Settings", "Privacy": "Privacy", "Help": "Help"}
+LABELS = {"Home": "Start", "Import": "Add photos", "Review": "Other pictures", "People": "People", "Library": "Photos", "Export": "Save photos",
+          "Vision boards": "Boards", "Settings": "Settings", "Privacy": "Privacy", "Help": "Help"}
+# The menu has four entries. Every other screen opens from one of them and has a "Back" link.
+MAIN = ["Library", "People", "Vision boards", "Settings"]
+PARENT = {"Home": "Library", "Import": "Library", "Review": "Library", "Export": "Library", "Privacy": "Settings", "Help": "Settings"}
 
 
-ICON_CHAR = {"Import": "1", "People": "2", "Export": "3", "Review": "O", "Help": "?"}
+ICON_CHAR = {"Library": "1", "People": "2", "Vision boards": "3", "Settings": "4"}
 PAGE_COLORS = {"Home": "#0fa392", "Import": "#16b2a0", "Review": "#ff9f1c", "People": "#7c5cff", "Library": "#2d9cdb", "Export": "#27ae60", "Vision boards": "#ff5d8f", "Settings": "#f0883e", "Privacy": "#5b6b7a", "Help": "#2fb67c"}
 TEAL, DEEP, CORAL, AMBER = "#0fa392", "#0a3f5c", "#ff7060", "#ffc440"
 
@@ -96,6 +99,8 @@ def stylesheet(app=None):
     QPushButton#bigbtn:hover {{ background: #ffd46b; }}
     QPushButton#link {{ background: transparent; border: none; color: #0a6aa1; text-decoration: underline; padding: 4px; }}
     #settingtitle {{ font-size: 16px; font-weight: 700; color: #0a3f5c; }}
+    QPushButton#backlink {{ border: none; background: transparent; color: #0a6fb0; font-weight: 600; padding: 4px 8px; }}
+    QPushButton#backlink:hover {{ text-decoration: underline; background: rgba(15,163,146,0.10); }}
     #footer {{ color: #7a979f; font-size: 12px; padding: 18px 0 8px 0; }}
     QScrollArea {{ background: transparent; border: none; }}
     #empty {{ color: #52707a; font-size: 14px; padding: 14px; background: rgba(255,255,255,0.7); border: 1px dashed #b3d2d4; border-radius: 12px; }}
@@ -145,15 +150,18 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.pages = {"Home": HomePage(self), "Import": ImportPage(self), "Review": ReviewPage(self), "People": PeoplePage(self), "Library": LibraryPage(self),
                       "Export": ExportPage(self), "Vision boards": BoardsPage(self), "Settings": SettingsPage(self), "Privacy": PrivacyPage(self), "Help": HelpPage(self)}
+        for n in MAIN:
+            self.side.addItem(QListWidgetItem(page_icon(n, LABELS[n]), LABELS[n]))
         for n in NAMES:
-            it = QListWidgetItem(page_icon(n, LABELS[n]), LABELS[n]); self.side.addItem(it); self.stack.addWidget(self.wrap_page(n, self.pages[n]))
+            self.stack.addWidget(self.wrap_page(n, self.pages[n]))
         self.dirty = set(NAMES)
+        self.progress = self.make_progress_strip()
         self.side.currentRowChanged.connect(self.on_page)
         h.addWidget(wrap); h.addWidget(self.stack, 1)
         self.setCentralWidget(root)
         self.statusBar().showMessage("Ready. Everything stays on this computer.")
-        last = "Home"
-        self.side.setCurrentRow(NAMES.index(last) if last in NAMES else 0)
+        self.side.setCurrentRow(0)
+        self.go("Library" if self.db.one("SELECT 1 FROM photos LIMIT 1") else "Home")  # first run: the guided Start screen
         self.update_badges()
         if self.db.get("auto_update", "1") == "1" and not os.environ.get("PHOTOKEEPER_SMOKE") and getattr(sys, "frozen", False):
             QTimer.singleShot(4000, self.check_updates)
@@ -178,6 +186,10 @@ class MainWindow(QMainWindow):
                 bar.setStyleSheet(f"background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 {col}, stop:0.65 {AMBER}, stop:1 {CORAL}); border-radius: 2px;")
         page.setMinimumHeight(600)
         box = QWidget(); bl = QVBoxLayout(box); bl.setContentsMargins(0, 0, 0, 0); bl.setSpacing(0)
+        if name in PARENT:
+            back = QPushButton("<  Back to " + LABELS[PARENT[name]]); back.setObjectName("backlink"); back.setCursor(Qt.PointingHandCursor)
+            back.clicked.connect(lambda _=False, n=PARENT[name]: self.go(n))
+            row = QHBoxLayout(); row.setContentsMargins(24, 12, 24, 0); row.addWidget(back); row.addStretch(); bl.addLayout(row)
         bl.addWidget(page, 1)
         foot = QLabel("Photo Keeper  ·  Everything stays on this computer"); foot.setObjectName("footer"); foot.setAlignment(Qt.AlignCenter); bl.addWidget(foot)
         sa = QScrollArea(); sa.setWidgetResizable(True); sa.setWidget(box); sa.setFrameShape(QFrame.NoFrame)
@@ -305,17 +317,39 @@ class MainWindow(QMainWindow):
         self.db.set("engine", name)
 
     def go(self, name):
-        self.side.setCurrentRow(NAMES.index(name))
+        """Open any screen. The menu highlights the entry it belongs to."""
+        parent = PARENT.get(name, name)
+        self.side.blockSignals(True); self.side.setCurrentRow(MAIN.index(parent)); self.side.blockSignals(False)
+        self.show_page(name)
 
     def on_page(self, row):
-        name = NAMES[row]
-        self.stack.setCurrentIndex(row)
+        self.show_page(MAIN[row])
+
+    def show_page(self, name):
+        self.current = name
+        self.stack.setCurrentIndex(NAMES.index(name))
         self.db.set("last_page", name)
         if name in self.dirty:
             self.dirty.discard(name); self.pages[name].refresh()
 
+    def make_progress_strip(self):
+        """Scan progress that stays visible at the bottom of every screen."""
+        box = QWidget(); l = QHBoxLayout(box); l.setContentsMargins(8, 0, 8, 0)
+        self.prog_label = QLabel(""); self.prog_bar = QProgressBar(); self.prog_bar.setFixedWidth(220); self.prog_bar.setTextVisible(True)
+        more = QPushButton("Details"); more.clicked.connect(lambda: self.go("Import"))
+        for w in (self.prog_label, self.prog_bar, more):
+            l.addWidget(w)
+        self.statusBar().addPermanentWidget(box); box.hide()
+        return box
+
+    def show_progress(self, text, done, total):
+        if total <= 0 and not text:
+            self.progress.hide(); return
+        self.progress.show(); self.prog_label.setText(text)
+        self.prog_bar.setRange(0, max(total, 1)); self.prog_bar.setValue(min(done, max(total, 1)))
+
     def refresh_all(self, skip=None):
-        cur = NAMES[self.side.currentRow()]
+        cur = getattr(self, "current", "Library")
         self.dirty = set(NAMES) - {n for n in NAMES if self.pages[n] is skip}
         if cur in self.dirty:
             self.dirty.discard(cur); self.pages[cur].refresh()
@@ -324,8 +358,7 @@ class MainWindow(QMainWindow):
     def update_badges(self):
         n = 0
         u = self.db.one(f"SELECT COUNT(*) c FROM faces f JOIN photos p ON p.id=f.photo_id WHERE f.state='uncertain' AND p.decision='include' AND {VISIBLE}")["c"]
-        self.side.item(NAMES.index("Review")).setText(LABELS["Review"])
-        self.side.item(NAMES.index("People")).setText(LABELS["People"] + (f"  ({u} to check)" if u else ""))
+        self.side.item(MAIN.index("People")).setText(LABELS["People"] + (f"  ({u} to check)" if u else ""))
 
     def make_board(self, ids):
         self.go("Vision boards")
